@@ -42,6 +42,11 @@
   .cap span { color:var(--muted); font-size:13px; }
   footer { margin-top:52px; color:var(--muted); font-size:13px; }
   footer code { color:var(--ink); }
+  .stats { margin-top:52px; border-top:1px solid color-mix(in srgb, var(--ink) 18%, transparent); padding-top:26px; }
+  .stats h2 { font-size:12px; font-weight:500; letter-spacing:.16em; color:var(--muted); margin-bottom:16px; }
+  .stats dl { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:12px 32px; margin:0; }
+  .stats dt { color:var(--muted); font-size:12px; letter-spacing:.06em; }
+  .stats dd { margin:2px 0 0; font-size:13px; }
 </style>
 </head>
 <body>
@@ -105,6 +110,18 @@
       <span>aurora bands over a sled team at blue hour</span></div>
     </a>
   </div>
+
+  <section class="stats">
+    <h2>BUILD STATS</h2>
+    <dl>
+      <div><dt>WALL TIME</dt><dd>13h 40m — 8h 55m + 3h 58m agent runs, ~45m human finish</dd></div>
+      <div><dt>TOKENS METERED</dt><dd>394,457,459 (~220M GLM-5.3-Flash · ~174M GLM-5.3, max reasoning)</dd></div>
+      <div><dt>SUBAGENTS</dt><dd>55 across 171 dispatched steps · 0 failures — 1 harness builder, 44 scene-builder rounds, 8 frame judges, 2 repairs</dd></div>
+      <div><dt>REFINEMENT PASSES</dt><dd>220 logged (10 + 10 originals, 25 × 8 new) — every pass render-verified</dd></div>
+      <div><dt>QA</dt><dd>87 proof frames · headless render gate 10/10 · real GLSL compile on every pass</dd></div>
+      <div><dt>SHIPS AS</dt><dd>11 single-file pages · no dependencies · one fragment shader per scene</dd></div>
+    </dl>
+  </section>
 
   <footer>made by <a href="https://x.com/adityawaslost" style="color:var(--ink)">@adityawaslost</a></footer>
 </div>
