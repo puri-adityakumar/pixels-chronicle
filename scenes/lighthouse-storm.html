@@ -1,0 +1,940 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230a0d13'/%3E%3Crect x='3' y='1' width='2' height='5' fill='%23a8c2d8'/%3E%3Crect x='3' y='2' width='2' height='1' fill='%23d97e35'/%3E%3Crect x='3' y='4' width='2' height='1' fill='%23d97e35'/%3E%3Crect x='2' y='6' width='4' height='1' fill='%23ffc267'/%3E%3C/svg%3E" />
+<title>Small plays — Lighthouse Storm (WebGL + Bayer dither)</title>
+<style>
+  :root { --bg:#0a0d13; --ink:#a8b4c4; --muted:#5a6a7e; }
+  * { box-sizing:border-box; margin:0; }
+  html,body { height:100%; background:var(--bg); color:var(--ink);
+    font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  body { display:grid; place-items:center; }
+  .card { width:min(92vw,760px); }
+  .stage { position:relative; width:100%; aspect-ratio: 760 / 600; cursor:crosshair; }
+  canvas { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  .meta { display:flex; justify-content:space-between; gap:12px; padding:10px 2px 0; color:var(--muted); }
+  .meta b { color:var(--ink); font-weight:600; }
+  .btns { display:flex; gap:8px; justify-content:flex-end; padding:8px 2px 0; }
+  .btns button { font:inherit; background:none; border:1px solid var(--muted);
+    color:var(--ink); padding:3px 10px; cursor:pointer; border-radius:3px; }
+  .btns button.on { background:var(--ink); color:var(--bg); }
+  @media (max-width: 560px){
+    .meta { flex-direction:column; gap:2px; }
+    .btns { justify-content:center; flex-wrap:wrap; }
+    .btns button { padding:9px 16px; }
+  }
+  .err { position:absolute; left:12px; right:12px; bottom:12px; background:#2a1512;
+    color:#ffb4a0; border:1px solid #7a4030; padding:10px 14px; font-size:12px;
+    display:none; border-radius:4px; }
+  .err.show { display:block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
+  <div class="meta">
+    <span><b>Small plays</b> — Lighthouse Storm</span>
+    <span class="hints">hover: beam leans your way · click: lantern SOS · S: sound</span>
+  </div>
+  <div class="btns"><button id="bSound">sound off (S)</button></div>
+</div>
+
+<script>
+try{
+// ---------------------------------------------------------------------------
+// One fragment shader does everything: per-"big pixel" orthographic raymarch
+// of a night storm diorama — a lighthouse on a rocky point, a displaced-wave
+// sea (Newton-refined against the fixed ortho ray), a fishing boat riding the
+// swell, spray bursts where the swell slams the rocks, rain — then palette
+// quantization with 8x8 ordered (Bayer) dithering and a dithered-alpha blob
+// edge so the scene dissolves into the dark page.
+//
+// The showpiece is the beam: uBeamAng rotates a vertical fan of warm light
+// radiating from the lamp; it lights surfaces it crosses, warms the drifting
+// fog it sweeps through, draws a sheet across the sky, and leans toward the
+// cursor on hover. uLantern carries the boat lantern's flicker + SOS pattern
+// (computed in JS so __renderAt stays deterministic).
+// ---------------------------------------------------------------------------
+const FRAG = `
+precision highp float;
+uniform vec2  uRes;
+uniform float uTime, uPx, uScale, uMotion, uBeamAng, uLantern;
+uniform vec3  uPal[16];
+uniform vec4  uRip[8];   // x, z, startTime, strength
+
+const float PI = 3.14159265;
+const vec3 TARGET = vec3(0.1, 1.1, 0.0);
+const vec3 LAMP   = vec3(-1.7, 3.08, -0.75);
+const vec2 ROCKC  = vec2(-1.7, -0.75);
+const vec2 BPOS   = vec2(1.4, 1.0);            // boat anchor (xz)
+const vec2 BDIR   = vec2(0.925, -0.381);       // boat heading (unit)
+const vec3 BEAMC  = vec3(1.0, 0.70, 0.34);     // warm beam light
+
+float WT;      // motion-gated time (waves / fog / rain all read this)
+float gT;      // distance of the current shade point (fog)
+
+float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+float fbm3(vec2 p){ float s=0., a=.5; for(int i=0;i<3;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+float fbm4(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+
+float bayer2(vec2 a){ a=floor(a); return fract(a.x*.5 + a.y*a.y*.75); }
+float bayer4(vec2 a){ return bayer2(.5*a)*.25 + bayer2(a); }
+float bayer8(vec2 a){ return bayer4(.5*a)*.25 + bayer2(a); }
+
+float sdBox(vec3 p, vec3 b){ vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.); }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); return length(pa-ba*h)-r; }
+float sdCyl(vec3 p, float r, float h){ vec2 d=abs(vec2(length(p.xz),p.y))-vec2(r,h); return min(max(d.x,d.y),0.)+length(max(d,0.)); }
+float sdEll(vec3 p, vec3 r){ float k0=length(p/r), k1=length(p/(r*r)); return k0*(k0-1.)/k1; }
+float sdCone(vec3 p, float h, float r1, float r2){
+  vec2 q = vec2(length(p.xz), p.y);
+  vec2 k1 = vec2(r2, h);
+  vec2 k2 = vec2(r2-r1, 2.0*h);
+  vec2 ca = vec2(q.x - min(q.x, (q.y<0.0)?r1:r2), abs(q.y)-h);
+  vec2 cb = q - k1 + k2*clamp(dot(k1-q, k2)/dot(k2,k2), 0.0, 1.0);
+  float s = (cb.x<0.0 && ca.y<0.0) ? -1.0 : 1.0;
+  return s*sqrt(min(dot(ca,ca), dot(cb,cb)));
+}
+float smin(float a, float b, float k){ float h=clamp(.5+.5*(b-a)/k,0.,1.); return mix(b,a,h)-k*h*(1.-h); }
+vec2 opU(vec2 a, vec2 b){ return a.x<b.x ? a : b; }
+float angW(float a){ return mod(a + PI, 2.*PI) - PI; }
+
+// --- sea --------------------------------------------------------------------
+float swell(vec2 q, float t){
+  return 0.095*sin(dot(q, vec2(0.82,0.57))*1.5 - t*1.25)
+       + 0.055*sin(dot(q, vec2(-0.44,0.90))*2.4 - t*1.85 + 1.7);
+}
+float slamPulse(float t){
+  float p = fract(t/3.2);
+  return smoothstep(.82,.90,p)*(1.-smoothstep(.90,.985,p));
+}
+// lightning: a double-strobe flash every 9 s, deterministic in WT (so uMotion
+// freezes it dark and __renderAt lands exactly). Two quick strokes, the 2nd weaker.
+float flashAmt(){
+  float p = fract(WT/9.0);
+  return smoothstep(.012,.020,p)*(1.-smoothstep(.030,.075,p))
+       + 0.65*smoothstep(.115,.123,p)*(1.-smoothstep(.133,.185,p));
+}
+// the bolt itself, a jagged white column evaluated in screen uv (x0 re-rolls
+// every 9 s cycle, landing in the right-hand dark sky clear of moon and tower).
+// Shared by skyCol AND fogCol so the strike continues down into the haze band
+// and reads as hitting the sea behind it.
+vec3 boltAdd(vec2 uv){
+  float flash = flashAmt();
+  if(flash <= 0.003) return vec3(0.);
+  float cyc = floor(WT/9.0);
+  float x0 = 0.55 + 1.75*hash(vec2(cyc*0.37, 4.7));
+  float jag = (fbm3(vec2(uv.y*2.1, cyc*7.31+2.0))-0.5)*0.75
+            + (noise(vec2(uv.y*8.5, cyc*3.3))-0.5)*0.22;
+  float span = smoothstep(0.10,0.32,uv.y)*(1.-smoothstep(2.35,2.62,uv.y));
+  float db = abs(uv.x - (x0+jag));
+  return flash*span*( vec3(0.95,0.97,1.05)*exp(-db*db*1700.)*1.5
+                    + vec3(0.52,0.60,0.80)*exp(-db*db*110.)*0.5 );
+}
+// cheap 2D "distance" to the rock cluster (shoreline fx only)
+float rockField(vec2 q){
+  float d = length((q - ROCKC)*vec2(0.72,1.02)) - 1.0;
+  d = min(d, length((q - vec2(-0.45,0.20))*vec2(1.7,1.5)) - 0.55);
+  d = min(d, length((q - vec2(-2.65,-1.5))*vec2(1.5,1.7)) - 0.5);
+  return d;
+}
+float waveH(vec2 q){
+  float h = swell(q, WT);
+  h += 0.10*(fbm3(q*1.35 + vec2(WT*0.32, -WT*0.21)) - 0.5);
+  h += 0.17*slamPulse(WT)*smoothstep(2.3, 0.3, rockField(q))
+       *(0.55+0.45*noise(q*3.1 + vec2(WT*0.7, 0.)));
+  return h;
+}
+float swellAt(vec2 q){ return swell(q, WT); }
+
+// --- lighthouse -------------------------------------------------------------
+vec2 tower(vec3 p){
+  vec2 r = vec2(1e5, 0.);
+  r = opU(r, vec2(sdCyl(p - vec3(LAMP.x, 0.52, LAMP.z), 0.56, 0.14), 2.));            // plinth
+  r = opU(r, vec2(sdCone(p - vec3(LAMP.x, 1.67, LAMP.z), 1.05, 0.46, 0.25), 2.));     // tower
+  r = opU(r, vec2(sdCyl(p - vec3(LAMP.x, 2.78, LAMP.z), 0.40, 0.06), 3.));            // gallery deck
+  r = opU(r, vec2(sdCyl(p - vec3(LAMP.x, 2.90, LAMP.z), 0.37, 0.035), 3.));           // gallery rail
+  r = opU(r, vec2(sdCyl(p - vec3(LAMP.x, 3.05, LAMP.z), 0.20, 0.21), 4.));            // lamp room
+  r = opU(r, vec2(length(p - LAMP) - 0.10, 5.));                                      // lamp core
+  r = opU(r, vec2(sdCone(p - vec3(LAMP.x, 3.41, LAMP.z), 0.15, 0.30, 0.03), 3.));     // roof
+  r = opU(r, vec2(length(p - vec3(LAMP.x, 3.60, LAMP.z)) - 0.045, 3.));               // finial
+  return r;
+}
+
+// --- boat: heave + pitch/roll ride the swell --------------------------------
+void boatSea(out float h, out vec2 g){
+  float e = 0.25;
+  h = swellAt(BPOS);
+  g = vec2(swellAt(BPOS + vec2(e,0.)) - h, swellAt(BPOS + vec2(0.,e)) - h) / e;
+}
+vec2 boat(vec3 p){
+  float h; vec2 g; boatSea(h, g);
+  vec3 q = p - vec3(BPOS.x, 0.10 + h*0.9, BPOS.y);
+  float ga = dot(g, BDIR), gb = dot(g, vec2(-BDIR.y, BDIR.x));
+  float ca=cos(ga*0.85), sa=sin(ga*0.85), cb=cos(gb*0.85), sb=sin(gb*0.85);
+  float u = dot(q.xz, BDIR), v = dot(q.xz, vec2(-BDIR.y, BDIR.x));
+  float u2 =  u*ca + q.y*sa;
+  float y2 = -u*sa + q.y*ca;
+  float v2 = v*cb - y2*sb;
+  float y3 = v*sb + y2*cb;
+  vec3 b = vec3(u2, y3, v2);
+  vec2 r = vec2(1e5, 0.);
+  float hull = max(sdEll(b - vec3(0., -0.12, 0.), vec3(1.05, 0.40, 0.34)), b.y - 0.18);
+  r = opU(r, vec2(hull - 0.02, 6.));                                                  // hull
+  r = opU(r, vec2(sdBox(b - vec3(-0.18, 0.30, 0.), vec3(0.28, 0.15, 0.21)) - 0.02, 7.)); // cabin
+  r = opU(r, vec2(sdCap(b, vec3(0.34, 0.16, 0.), vec3(0.10, 1.02, 0.), 0.022), 3.));  // mast
+  r = opU(r, vec2(sdCap(b, vec3(0.30, 0.58, 0.), vec3(-0.52, 0.44, 0.), 0.018), 3.)); // boom
+  r = opU(r, vec2(sdBox(b - vec3(0.10, 1.10, 0.), vec3(0.075, 0.075, 0.075)) - 0.015, 8.)); // lantern
+  return r;
+}
+
+vec2 map(vec3 p){
+  vec2 r = vec2(1e5, 0.);
+  float rock = sdEll(p - vec3(-1.7, 0.10, -0.75), vec3(1.35, 0.62, 0.95));
+  rock = smin(rock, sdEll(p - vec3(-0.45, -0.15, 0.20), vec3(0.62, 0.34, 0.50)), 0.35);
+  rock = smin(rock, sdEll(p - vec3(-2.6, -0.20, -1.5), vec3(0.72, 0.40, 0.55)), 0.30);
+  rock = smin(rock, sdEll(p - vec3(-1.0, 0.30, -1.65), vec3(0.45, 0.52, 0.42)), 0.30);
+  r = opU(r, vec2(rock, 1.));
+  r = opU(r, tower(p));
+  r = opU(r, boat(p));
+  return r;
+}
+
+vec3 calcN(vec3 p){ vec2 e=vec2(.003,0.);
+  return normalize(vec3(map(p+e.xyy).x-map(p-e.xyy).x, map(p+e.yxy).x-map(p-e.yxy).x, map(p+e.yyx).x-map(p-e.yyx).x)); }
+
+vec2 march(vec3 ro, vec3 rd, float tmax){
+  float t=0.; for(int i=0;i<80;i++){ vec2 h=map(ro+rd*t); if(h.x<.0015) return vec2(t,h.y); t+=h.x; if(t>tmax) break; }
+  return vec2(-1.,0.);
+}
+vec2 marchRef(vec3 ro, vec3 rd, float tmax){
+  float t=0.; for(int i=0;i<28;i++){ vec2 h=map(ro+rd*t); if(h.x<.004) return vec2(t,h.y); t+=h.x; if(t>tmax) break; }
+  return vec2(-1.,0.);
+}
+float shadow(vec3 ro, vec3 rd){
+  float s=1., t=.06; for(int i=0;i<20;i++){ float h=map(ro+rd*t).x; s=min(s, 9.*h/t); t+=clamp(h,.06,.3); if(s<.02||t>4.) break; }
+  return clamp(s,0.,1.);
+}
+
+const vec3 L = normalize(vec3(-0.40, 0.72, -0.30));   // moon key light
+const vec3 FILL = vec3(0.675, 0.417, 0.675);          // cool sky fill from the camera side
+const vec3 FW = normalize(vec3(-1., -.5, -1.));       // camera basis (shared with main
+const vec3 RT = normalize(cross(FW, vec3(0.,1.,0.))); //  and with fogCol's uv back-map)
+const vec3 UP = cross(RT, FW);
+
+// --- beam: a vertical warm fan radiating from the lamp, rotating ------------
+// (plus a faint wider counter-fan at +180°, as real double-optic lights have:
+// something is always sweeping, so the rotation reads at every phase)
+float beamGate(vec3 p){
+  vec2 v = p.xz - LAMP.xz;
+  float dist = length(v);
+  if(dist < 0.05) return 0.;
+  float az = atan(v.y, v.x);
+  float daz = angW(az - uBeamAng);
+  float g = exp(-daz*daz*150.0);
+  float daz2 = angW(az - uBeamAng - PI);
+  g += 0.30*exp(-daz2*daz2*90.0);
+  float axisY = LAMP.y - dist*0.10;
+  float de = p.y - axisY;
+  float wid = 1.1 + dist*0.38;
+  g *= exp(-(de*de)/(wid*wid));
+  g *= exp(-dist*0.055);
+  return g;
+}
+
+// --- optic flash: as the fan sweeps across the CAMERA direction the whole
+// lamp flares into glare — the signature "wink" of a rotating light (the faint
+// counter-fan winks too, half a turn later, at 0.35 strength). Purely a
+// function of uBeamAng, so __renderAt stays exact and motion-off freezes it.
+float opticGlare(){
+  vec2 toC = (TARGET - FW*20.).xz - LAMP.xz;
+  float azC = atan(toC.y, toC.x);
+  float d1 = angW(azC - uBeamAng);
+  float d2 = angW(azC - uBeamAng - PI);
+  return exp(-d1*d1*70.0) + 0.35*exp(-d2*d2*70.0);
+}
+
+// --- materials ---------------------------------------------------------------
+// lamp-room cage: 6 vertical mullions + a centre transom, as a bar-coverage
+// mask on the glass (fixed to the tower — the LENS rotates inside, the cage
+// does not; purely geometric so __renderAt stays exact)
+float lampBar(vec3 p){
+  float aL = atan(p.z - LAMP.z, p.x - LAMP.x);
+  float pane = fract(aL/6.28318 * 6.0 + 0.5);
+  float bar = smoothstep(0.17, 0.04, min(pane, 1.0-pane));
+  float ban = smoothstep(0.150, 0.19, abs(p.y - 3.05));   // centre transom
+  return max(bar, ban*0.9);
+}
+vec3 matCol(float m, vec3 p, vec3 n){
+  if(m<1.5){                                     // storm rock
+    float k = fbm4(vec2(p.x*2.6+p.z*1.7, p.y*3.2));
+    vec3 c = mix(vec3(0.130,0.120,0.105), vec3(0.270,0.240,0.205), k);
+    c = mix(c, vec3(0.19,0.185,0.18), noise(p.xz*5.0+p.y*3.)*0.5);
+    float slam = slamPulse(WT);
+    if(p.y < 0.46 + 0.20*slam){                  // wet band + surge foam on the lower face
+      c *= 0.45;
+      float sp = slam * smoothstep(0.55,0.18,p.y) * smoothstep(.58,.85, noise(p.xz*9. + 4.7));
+      c = mix(c, vec3(0.70,0.76,0.82), sp*0.85);
+      float rim = smoothstep(0.30,0.40,p.y)*smoothstep(0.52,0.42,p.y)   // broken pale
+                * (0.35 + 0.65*noise(p.xz*11.0 + 2.2));                 // wash-line rim
+      c = mix(c, vec3(0.62,0.68,0.75), rim*0.55);
+    }
+    // tower footing: the rock crown dips into a contact shadow approaching
+    // the plinth and a broken foam collar hugs the joint (its own fbm break,
+    // gates floored — a triple-gated term lands under the dither band)
+    float axT = length(p.xz - LAMP.xz);
+    c *= 1.0 - 0.35*smoothstep(1.00, 0.60, axT)*smoothstep(1.05, 0.55, p.y);
+    float colT = smoothstep(0.58, 0.70, axT) * (1.0 - smoothstep(0.92, 1.10, axT))
+               * (1.0 - smoothstep(0.55, 0.78, p.y))
+               * (0.55 + 0.45*smoothstep(.38,.72, fbm3(p.xz*5.0 + vec2(WT*0.4, 0.))));
+    c = mix(c, vec3(0.58,0.63,0.70), colT*0.75);
+    return c; }
+  if(m<2.5){                                     // tower: pale stone, one rust band
+    float grime = fbm3(vec2(p.x*3.0, p.y*0.9));
+    vec3 c = mix(vec3(0.50,0.545,0.585), vec3(0.38,0.415,0.46), grime*0.8);
+    if(p.y > 1.5 && p.y < 2.05) c = mix(vec3(0.55,0.17,0.105), vec3(0.42,0.12,0.075), grime*0.6);
+    if(p.y < 0.95) c = mix(c, vec3(0.16,0.16,0.17), smoothstep(0.95,0.5,p.y)*0.7); // base grime
+    if(p.y < 0.72){                              // plinth: pale cap ring, dark joint crevice
+      c = mix(c, vec3(0.50,0.545,0.60), smoothstep(0.44, 0.56, p.y)*0.70);
+      c *= 1.0 - 0.45*smoothstep(0.50, 0.38, p.y);
+    }
+    return c; }
+  if(m<3.5) return vec3(0.11,0.12,0.145);        // iron: gallery, roof, mast
+  if(m<4.5) return mix(vec3(0.95,0.66,0.30), vec3(0.13,0.125,0.145), lampBar(p)); // glazed lantern
+  if(m<5.5) return vec3(1.0,0.93,0.72);          // lamp core (emissive)
+  if(m<6.5){                                     // hull
+    vec3 c = vec3(0.175,0.210,0.285);
+    c = mix(c, vec3(0.12,0.14,0.185), noise(vec2(p.x*7.,p.z*7.))*0.4);
+    if(p.y < 0.16 && p.y > -0.12) c = mix(c, vec3(0.62,0.67,0.75), 0.55);  // waterline rim
+    return c; }
+  if(m<7.5) return vec3(0.30,0.335,0.385);       // cabin
+  return mix(vec3(0.22,0.13,0.06), vec3(1.0,0.80,0.45), clamp(uLantern,0.,1.)); // boat lantern
+}
+
+// --- fog (also the horizon): cool haze, warmed where the beam sweeps it -----
+// keyed on ray distance (camera sits 20 units back: near water ~16, tower ~19,
+// horizon 26+) and kept low-lying so the hero tower clears the haze
+float fogAmt(vec3 p){
+  float base = smoothstep(12.0, 24.0, gT);
+  float low  = 0.12 + 0.88*smoothstep(1.6, 0.2, p.y);
+  return clamp(base*low, 0., .92);
+}
+vec3 fogCol(vec3 p){
+  vec3 fp = vec3(p.x, mix(1.1, p.y, smoothstep(0., 1.8, p.y)), p.z);
+  float bg = beamGate(fp);
+  return mix(vec3(0.100,0.135,0.190), vec3(0.88,0.56,0.28), clamp(bg*2.2, 0., 1.)*0.95)
+       + vec3(0.16,0.20,0.28)*flashAmt()   // lightning lifts the whole haze band
+       + vec3(0.60,0.68,0.86)*clamp(bg*2.2,0.,1.)*flashAmt()*1.4  // beam-lit fog catches the flash too
+       + boltAdd(vec2(dot(p - TARGET, RT), dot(p - TARGET, UP)));
+}
+
+vec4 shadeObj(vec3 p, vec3 rd, float m){
+  if(m>3.5 && m<5.5){                            // lamp room + core: self-lit
+    float fl = 0.92 + 0.08*sin(uTime*11.0)*sin(uTime*5.3);
+    vec3 c = matCol(m,p,vec3(0.,1.,0.)) * fl;
+    float bar = (m < 4.5) ? lampBar(p) : 0.;     // uniform adds must not wash the cage
+    // optic flash: the bare bulb shows through the glass when it faces you
+    // (the mullions stay dark iron even mid-wink — the cage silhouettes)
+    return vec4(c + BEAMC*0.15*(1.0-0.7*bar)
+              + vec3(1.0,0.88,0.66)*opticGlare()*1.2*(1.0-0.75*bar), 1.);
+  }
+  vec3 n = calcN(p);
+  vec3 c = matCol(m,p,n);
+  float dif = max(dot(n,L),0.) * shadow(p+n*.02, L);
+  float fil = max(dot(n,FILL),0.);               // camera-side fill: faces never go black
+  c = c * (0.26 + 0.62*dif + 0.10*max(n.y,0.))
+    + c * vec3(0.30,0.36,0.46) * fil;
+  if(m < 1.5){                                    // moonlit crest rims: the rock's
+    float rim = dif * smoothstep(0.10, 0.65, n.y);            // upper edges catch the
+    c += vec3(0.36,0.42,0.52) * rim * 0.75;       // moon so the mass reads as stone
+  }
+  if(m > 1.5 && m < 2.5 && p.y < 0.75){           // the plinth cap catches the moon —
+    c += vec3(0.30,0.34,0.42) * dif * smoothstep(0.25, 0.7, n.y) * 0.45;  // a lit ledge
+  }
+  if(m>5.5 && m<7.6){                             // hull + cabin: read as a vessel in
+    float hb2; vec2 gb2; boatSea(hb2, gb2);       // every beam phase — masthead
+    vec3 LP = vec3(BPOS.x + BDIR.x*0.10, 0.10 + hb2*0.9 + 1.10, BPOS.y + BDIR.y*0.10);
+    float sp = max(dot(n, normalize(LP - p)), 0.);      // lantern spill from above
+    float lam2 = clamp(uLantern, 0., 1.3);
+    c += vec3(1.0,0.75,0.45) * sp*sp * (0.10 + 0.45*lam2) * 0.75;
+    c += vec3(0.50,0.58,0.70) * smoothstep(0.15, 0.80, n.y) * 0.34;  // gunwale/deck sky rim
+    float fres = pow(1.0 - max(dot(n, vec3(0.667,0.333,0.667)), 0.0), 3.0);
+    c += vec3(0.34,0.44,0.60) * fres * 0.45;      // wet-paint sky sheen on the silhouette
+  }
+  c += vec3(0.09,0.11,0.16)*flashAmt();          // lightning: objects stay silhouette-dark
+  // lightning kicker: during a strobe the boat snaps into a cool edge-lit
+  // silhouette against the flash-lit sea — the uniform lift above keeps the
+  // body dark, this fresnel rim (biased toward the bolt's side of the sky)
+  // carves the hull, cabin, mast and boom out of the glare
+  if((m>5.5 && m<7.6) || (m>2.5 && m<3.5 && dot(p.xz-BPOS, p.xz-BPOS) < 2.0)){
+    float edgeK = pow(1.0 - abs(dot(n, vec3(0.667,0.333,0.667))), 2.0);
+    float sideK = 0.5 + 0.5*dot(vec3(n.x, 0., n.z), vec3(0.707, 0., -0.707));
+    c += vec3(0.62,0.70,0.88) * flashAmt() * edgeK * (0.35+0.75*sideK) * 0.85;
+    c += vec3(0.40,0.46,0.62) * flashAmt() * smoothstep(0.15, 0.85, n.y) * 0.55;  // deck tops
+  }
+  if(m>7.5){                                     // boat lantern emissive
+    float lam = clamp(uLantern, 0., 1.4);
+    c = matCol(8.,p,n)*(0.25+1.15*lam);
+  }
+  float bl = beamGate(p);                        // warm slice as the beam passes
+  c += BEAMC * bl * (0.40 + 0.75*max(dot(n, normalize(LAMP - p)), 0.)) * 1.3;
+  c = mix(c, fogCol(p), fogAmt(p));
+  return vec4(c, 1.);
+}
+
+// --- sea surface -------------------------------------------------------------
+vec3 waveN(vec2 q){
+  float e = 0.15;
+  float hC = waveH(q), hX = waveH(q+vec2(e,0.)), hZ = waveH(q+vec2(0.,e));
+  return normalize(vec3(hC-hX, e, hC-hZ));
+}
+vec4 shadeWater(vec3 p, vec3 rd, float t){
+  gT = t;
+  vec2 q = p.xz;
+  vec3 n = waveN(q);
+  // chop detail: strong near the camera; far away gentler but FINER — ortho has
+  // no foreshortening, so rising frequency with distance fakes it and stops the
+  // far sea reading as flat painted patches
+  float near = smoothstep(22.0, 8.0, gT);
+  float frq = 4.5 + 3.5*(1.0-near);
+  vec2 dq = q*frq + vec2(WT*(0.10+0.45*near), -WT*(0.06+0.29*near));
+  float e2 = 0.12;
+  float hA = noise(dq), hB = noise(dq+vec2(e2,0.)), hC = noise(dq+vec2(0.,e2));
+  n = normalize(n + vec3(hA-hB, 0., hA-hC)*(0.22 + 0.40*near));
+  float dr = rockField(q);
+  float h = waveH(q);
+  float slam = slamPulse(WT);
+  vec3 deep = vec3(0.040,0.068,0.105), mid = vec3(0.105,0.160,0.230), lit = vec3(0.30,0.40,0.50);
+  // the detail height rides the base colour too — amplitude large enough that
+  // far-water colours sweep ACROSS the palette's dither band; without it any
+  // region landing on a palette entry renders dead flat (no dither, no texture).
+  // The height lift fades with distance: a far swell crest must not paint a
+  // soft lighter ellipse (the "sandbank" artifact)
+  vec3 c = mix(mid, deep, clamp(0.55 - h*(1.0+0.8*near) + (hA-0.5)*(0.75-0.40*near)
+                              + (fbm3(q*0.9)-0.5)*0.18, 0., 1.));
+  c = mix(c, lit, smoothstep(0.62,0.80, fbm3(q*3.4 - vec2(WT*0.28, WT*0.12)))*0.35*(0.4+0.6*near));
+  // click ripples (and the boat's wake)
+  float ring = 0.;
+  for(int i=0;i<8;i++){
+    vec4 rp = uRip[i]; float age = uTime - rp.z;
+    if(age>0. && age<2.6 && rp.w>0.){
+      float d = length(q-rp.xy);
+      for(int j=0;j<2;j++){
+        float rr = age*0.8 - float(j)*0.22;
+        if(rr>0.) ring += rp.w * exp(-pow((d-rr)*24.,2.)) * (1.-age/2.6) * (1.-float(j)*0.35);
+      }
+    }
+  }
+  // foam: breaking crests + the surge ring where waves slam the rocks;
+  // far-field whitecaps speckle the long swell so distant crests read as
+  // breaking water; a tight bright wash collar hugs the rock edge (with a
+  // contact shadow under it) so the rock/sea boundary reads at night
+  float crest = smoothstep(0.055, 0.16, h)*0.55;
+  float shore = smoothstep(1.9, 0.15, dr)*(0.30 + 0.70*slam);
+  float foamPat = smoothstep(.48,.78, fbm3(q*3.4 + n.xz*2.0 - vec2(WT*0.30, 0.)));
+  float cap = smoothstep(0.07, 0.15, h)*smoothstep(14.0, 20.0, gT)
+            * smoothstep(.55,.85, noise(q*7.0 + vec2(WT*0.5, 0.)))*0.5;
+  float collar = smoothstep(0.50, 0.08, dr)*(0.50 + 0.50*slam)
+               * smoothstep(.40,.75, fbm3(q*5.0 + vec2(WT*0.35, 0.)));
+  // persistent foam apron fringing the shoal + a breaker ring where crests
+  // cross it — the swell flashes white as it rolls over the shallows, so the
+  // rock/sea boundary holds even in the darkest beam phases. These two carry
+  // their own fbm break-up and sit OUTSIDE the foamPat gate (triple fbm gating
+  // pushed the first cut under the dither band — pass-8 dead-zone lesson)
+  float apron = smoothstep(1.9, 0.35, dr) * (0.45+0.55*slam) * 0.30
+              * (0.45 + 0.55*smoothstep(.42,.68, fbm3(q*2.6 + vec2(WT*0.22, 0.))));
+  float breaker = smoothstep(0.80, 1.05, dr) * smoothstep(1.70, 1.25, dr)
+                * smoothstep(0.010, 0.055, h) * (0.55+0.45*slam)
+                * (0.45 + 0.55*smoothstep(.50,.78, fbm3(q*4.6 - vec2(WT*0.30, 0.)))) * 0.55;
+  c *= 1.0 - 0.30*smoothstep(0.55, 0.05, dr);
+  float foam = clamp((crest + shore + ring*0.9 + cap + collar) * (0.35 + 0.65*foamPat)
+                   + apron + breaker, 0., 1.);
+  c = mix(c, vec3(0.70,0.77,0.84), foam);
+  // spindrift: wind-torn spray streaming off the crests — long thin wisps
+  // advecting downwind FASTER than the swell (anisotropic fbm, ~8:1 along the
+  // wind), gated to crest tops so they read as torn off breaking water,
+  // breathing with the slam gusts. Amplitude must survive THREE gates —
+  // keep the base high or it lands under the dither band again
+  vec2 WIND = vec2(0.820,0.570);
+  float spin = fbm3(vec2(dot(q,WIND)*0.85 - WT*1.5, dot(q,vec2(-WIND.y,WIND.x))*7.5));
+  float spinW = smoothstep(0.46,0.66, spin)
+              * smoothstep(0.02,0.08,h)
+              * (0.55+0.45*near) * (0.55+0.45*slam) * 0.95;
+  c = mix(c, vec3(0.62,0.70,0.78), spinW);
+  // boat wake: disturbed water trailing the stern — a tapered, fbm-broken
+  // streak along -BDIR (the point stern ripple rings still run on top of it),
+  // breathing with the slam cycle as surges churn past the hull
+  vec2 relW = q - (BPOS - BDIR*0.9);
+  float alongW = dot(relW, -BDIR);
+  float latW = dot(relW, vec2(-BDIR.y, BDIR.x));
+  if(alongW > 0.0 && alongW < 2.7){
+    float spreadW = 0.14 + 0.42*alongW;
+    float wake = smoothstep(spreadW, spreadW*0.30, abs(latW))
+               * (1.0 - alongW/2.7) * smoothstep(0.0, 0.22, alongW)
+               * (0.42 + 0.58*fbm3(q*4.2 - BDIR*WT*1.1))
+               * (0.55 + 0.45*slam);
+    c = mix(c, vec3(0.70,0.77,0.84), clamp(wake*1.05, 0., 1.));
+  }
+  // moon glitter: sparkle corridor running toward the viewer under the moon,
+  // converging at the horizon. The moon's screen column maps to the world line
+  // through (-1.0, 1.1) heading camera-ward (+x+z); width grows with distance
+  // along it, so the path is a sliver at the haze line and fans out in front.
+  vec3 H = normalize(L - rd);
+  float spec = pow(max(dot(n, H), 0.), 18.);
+  vec2 dC = vec2(0.707, 0.707);
+  vec2 qC = q - vec2(-1.0, 1.1);
+  float dPath = dot(qC, dC);
+  float lat = dot(qC, vec2(-dC.y, dC.x));
+  float corridor = exp(-lat*lat/(0.10 + 0.09*max(dPath, 0.)))
+                 * smoothstep(-0.3, 1.0, dPath);
+  c += vec3(0.62,0.70,0.82) * spec * (0.40 + 1.9*corridor)
+     * (0.45 + 0.65*fbm3(q*6.0 + WT*0.4))
+     * (0.65 + 0.50*smoothstep(0.0, 0.14, h));
+  c += vec3(0.15,0.19,0.27)*flashAmt()*(0.30+0.70*max(n.y,0.));  // lightning on the sea
+  // the beam sweeping the water: base-heavy so the swath reads as a lit
+  // corridor — and its gain rides the LOCAL WAVE HEIGHT (crests catch it,
+  // troughs stay dark), so the sweep reads as light moving across breaking
+  // water instead of a painted ribbon on a flat sea
+  float bl = beamGate(p);
+  float facet = 0.55 + 0.90*smoothstep(-0.07, 0.10, h);
+  c += BEAMC * bl * (0.62 + 0.58*pow(max(dot(n, normalize(LAMP - p)), 0.), 2.)) * facet;
+  // lantern pool around the boat
+  float lp = exp(-dot(q-BPOS, q-BPOS)*1.5) * (0.18 + 0.85*clamp(uLantern,0.,1.3));
+  c += vec3(1.0,0.72,0.38) * lp * (0.65 + 0.35*fbm3(q*4.0 + WT));
+  // reflections (tower / boat / rocks silhouettes, sky otherwise)
+  vec3 rr = reflect(rd, n);
+  vec2 hr = marchRef(p + vec3(0., 0.02, 0.), rr, 4.5);
+  if(hr.x>0.){
+    vec3 rp2 = p + rr*hr.x;
+    c = mix(c, matCol(hr.y, rp2, vec3(0.,1.,0.))*0.38 + deep*0.35, 0.32);
+  } else {
+    c = mix(c, vec3(0.085,0.115,0.165), 0.30);
+  }
+  // distance fog -> horizon
+  c = mix(c, fogCol(p), fogAmt(p));
+  // fan foot — AFTER the fog mix (the fog overwrite was drowning it): warm
+  // azimuth-gated glare in a short band where the fan leaves the rock, so the
+  // sweep reads tower -> foot -> wedge across the sea instead of a ribbon
+  // starting mid-water
+  vec2 vW = q - LAMP.xz;
+  float dW = length(vW);
+  float dazW = angW(atan(vW.y, vW.x) - uBeamAng);
+  float foot = exp(-dazW*dazW*150.0) * smoothstep(3.0, 1.2, dW) * smoothstep(0.7, 1.2, dW);
+  c += BEAMC * foot * 0.60 * (0.55 + 0.65*smoothstep(-0.06, 0.10, h))
+     * (0.75 + 0.25*noise(q*6.0 + WT*0.5));
+  return vec4(c, 1.);
+}
+
+// --- sky: gradient, storm clouds, moon, stars, the beam sheet ----------------
+vec3 skyCol(vec2 uv, vec3 ro, vec3 rd){
+  float hz = smoothstep(-0.6, 2.9, uv.y);
+  vec3 c = mix(vec3(0.100,0.135,0.190), vec3(0.020,0.032,0.058), hz);
+  // storm-air texture: a fine, slow-drifting fbm rides the gradient so sky
+  // colours sweep ACROSS the palette's dither band (the sky twin of the sea's
+  // pass-8 fix) — without it any plateau landing near a palette entry renders
+  // as a dead flat void, and the beam sheet's edge bands instead of dithering
+  c += (noise(uv*vec2(10.0, 15.0) + vec2(WT*0.06, -WT*0.03)) - 0.5) * vec3(0.120,0.160,0.230);
+  // moon (upper left), halo first, clouds drawn over it
+  vec2 MP = vec2(-1.55, 1.80);
+  float md = length(uv - MP);
+  c += vec3(0.85,0.90,0.98) * (smoothstep(0.17,0.145,md)*0.85 + exp(-md*md*2.4)*0.30);
+  float cl = fbm4(vec2(uv.x*0.55 + WT*0.045, uv.y*1.15 - 0.4));
+  float cl2 = fbm3(vec2(uv.x*1.3 - WT*0.07, uv.y*2.1 + 3.3));
+  float cloud = smoothstep(0.40,0.70,cl)*0.75 + smoothstep(0.52,0.78,cl2)*0.35;
+  cloud *= smoothstep(0.1, 0.9, uv.y + 0.35);
+  c = mix(c, mix(vec3(0.075,0.10,0.15), vec3(0.19,0.22,0.28), fbm3(uv*2.0+7.7)), clamp(cloud,0.,1.));
+  // stars in the darker upper band
+  float st = step(0.9925, hash(floor(uv*vec2(46.,38.))+3.1)) * smoothstep(0.9, 2.1, uv.y) * (1.-cloud);
+  c += vec3(0.55,0.62,0.72) * st * 0.5;
+  // lightning: sky lifts, clouds catch most of it, then the jagged bolt itself
+  // (x0 re-rolls every 9 s cycle so successive strikes land in different sky)
+  float flash = flashAmt();
+  if(flash > 0.003){
+    c += vec3(0.10,0.125,0.175)*flash;
+    c += vec3(0.34,0.40,0.55)*flash*(0.35+0.75*cloud)*smoothstep(-0.3,1.2,uv.y);
+    c += boltAdd(uv);
+  }
+  // the rotating beam sheet: closest approach of the ray to the fan plane
+  // (drawn on both halves of the plane: main fan + faint counter-fan)
+  vec2 B2 = vec2(cos(uBeamAng), sin(uBeamAng));
+  vec2 N2 = vec2(-B2.y, B2.x);
+  float den = dot(rd.xz, N2);
+  if(abs(den) > 0.03){
+    float tS = dot(LAMP.xz - ro.xz, N2) / den;
+    vec3 qS = ro + rd*tS;
+    if(tS > 0.){
+      vec2 w = qS.xz - LAMP.xz;
+      if(dot(w, B2) > 0.4)  c += BEAMC * beamGate(qS) * 1.15;
+      if(dot(w, -B2) > 0.4) c += BEAMC * beamGate(qS) * 0.42;
+      // lightning catches the fan: a strobe scatters cool white off the sheet
+      // (rain-air in the beam plane), so the rotating fan reads as a pale
+      // column against the flash-lit sky; the faint counter-fan shares it
+      if(flash > 0.003){
+        float sg = beamGate(qS);
+        c += vec3(0.60,0.68,0.86) * sg * flash * 1.9;
+        c += vec3(0.60,0.68,0.86) * sg * flash * 0.7 * step(0.4, dot(w,-B2));
+      }
+    }
+  }
+  return c;
+}
+
+// --- spray bursts where the swell slams the rock ------------------------------
+vec3 spraySite(int i){
+  if(i==0) return vec3(-0.55, 0.12, -0.15);
+  if(i==1) return vec3(-2.85, 0.12, -0.35);
+  if(i==2) return vec3(-1.55, 0.12, -2.00);
+  return vec3(-1.00, 0.12, 0.55);
+}
+vec3 applySpray(vec3 p, vec3 c){
+  for(int i=0;i<4;i++){
+    float fi = float(i);
+    float ph = fract(WT/3.2 - fi*0.09);
+    float burst = smoothstep(.86,.92,ph)*(1.-smoothstep(.93,.985,ph));
+    if(burst <= 0.001) continue;
+    float age = (ph - 0.86) * 7.6;                       // ~0..0.95s
+    // backlit by the beam: keyed on AZIMUTH only — the puffs sit ~2.5 sigma
+    // below the fan waist at this short distance, but the optic's near-field
+    // glare still shines through the mist, so the droplets flare warm-gold
+    // when the fan points at the site (flat moonlit white the rest of the turn)
+    vec2 vS = spraySite(i).xz - LAMP.xz;
+    float dazS = angW(atan(vS.y, vS.x) - uBeamAng);
+    float glare = exp(-dazS*dazS*150.0);
+    vec3 sprayC = mix(vec3(0.85,0.90,0.95), vec3(1.0,0.80,0.50), clamp(glare*1.8,0.,1.));
+    for(int j=0;j<6;j++){
+      float fj = float(j);
+      float hh = hash(vec2(fi, fj*3.1));
+      float ang = hh*6.283 + fi*1.7;
+      vec3 vel = vec3(cos(ang)*0.75, 1.7 + 1.0*hash(vec2(fi,fj+7.)), sin(ang)*0.75);
+      vec3 sp = spraySite(i) + vel*age; sp.y -= 2.1*age*age;
+      float d = length(p - sp);
+      float g = exp(-d*d*(52. - age*30.)) * burst * (1. - age*0.95);
+      c = mix(c, sprayC, clamp(g*(1.25 + 1.25*glare),0.,1.));
+    }
+  }
+  return c;
+}
+
+// --- screen bloom around the two lights (screen-space: no ray-line pillars) --
+void main(){
+  WT = uTime * uMotion;
+  // pixelate: every fragment inside a uPx x uPx cell computes the cell centre
+  vec2 cell = floor(gl_FragCoord.xy / uPx);
+  vec2 frag = (cell + .5) * uPx;
+  vec2 uv = (frag - .5*uRes) / (.5*uRes.y) * uScale;
+
+  vec3 ro = TARGET + RT*uv.x + UP*uv.y - FW*20.;
+  vec3 rd = FW;
+
+  float tw = -ro.y/rd.y;                    // flat-plane seed
+  float tmax = min(tw, 26.);
+  vec2 h = march(ro, rd, tmax);
+
+  // sky-vs-water by ground distance: the haze swallows the sea ~7-9 units out
+  vec3 pw0 = ro + rd*tw;
+  float rFar = length(pw0.xz - vec2(0.1, 0.1));
+  float skyMix = smoothstep(7.0, 9.5, rFar);
+
+  vec4 col;
+  float tHit;
+  bool isHit = false;
+  if(h.x>0. && h.x<tw){
+    gT = h.x; tHit = h.x; isHit = true;
+    col = shadeObj(ro+rd*h.x, rd, h.y);
+  } else {
+    // Newton-refine the wave surface against the fixed ortho ray
+    float t = tw;
+    for(int i=0;i<3;i++){
+      vec3 pp = ro + rd*t;
+      t += (pp.y - waveH(pp.xz)) / (-rd.y) * -1.0;
+    }
+    tHit = t;
+    vec3 p = ro + rd*t;
+    vec4 w = shadeWater(p, rd, t);
+    vec3 sky = skyCol(uv, ro, rd);
+    col = vec4(mix(sky, w.rgb, 1.-skyMix), 1.);
+  }
+
+  vec3 c = col.rgb;
+
+  if(isHit) c = applySpray(ro + rd*tHit, c);
+
+  // screen bloom: lamp core, the beam root flashing at the lamp, boat lantern.
+  // The lamp-room disc suppresses the BASE wash (gm) so the mullion cage reads
+  // on the glass; the glare components ride through it, so the wink still
+  // flares the whole crown — you only lose the cage for the instant the bare
+  // bulb is pointed at you
+  vec2 uvL = vec2(dot(LAMP - TARGET, RT), dot(LAMP - TARGET, UP));
+  vec2 dvL = uv - uvL;
+  float glare = opticGlare();      // the wink: fan crossing the camera direction
+  float gm = (1.0 - smoothstep(0.15, 0.24, abs(dvL.x)))    // the glass silhouette
+           * (1.0 - smoothstep(0.15, 0.24, abs(dvL.y)));   // as a box mask
+  c += vec3(1.0,0.80,0.48) * exp(-dot(dvL,dvL)*9.0) * (0.5*(1.0-0.85*gm) + 2.1*glare);
+  c += vec3(1.0,0.86,0.58) * exp(-dot(dvL,dvL)*2.2) * glare * 0.55;  // wide flash halo
+  {
+    float broot = beamGate(LAMP + vec3(cos(uBeamAng), -0.12, sin(uBeamAng))*0.7);
+    c += BEAMC * broot * exp(-dot(dvL,dvL)*11.0) * ((1.0-0.8*gm) + 0.9*glare);
+  }
+  {
+    float hb; vec2 g2; boatSea(hb, g2);
+    vec3 BL = vec3(BPOS.x, 0.10 + hb*0.9 + 1.10, BPOS.y);
+    vec2 dvB = uv - vec2(dot(BL - TARGET, RT), dot(BL - TARGET, UP));
+    // vertical smear (tight in x, loose in y): the glow wraps the mast instead
+    // of sitting on the scene like a sticker
+    c += vec3(1.0,0.74,0.40) * exp(-(dvB.x*dvB.x*16. + dvB.y*dvB.y*7.)) * (0.10 + 0.55*clamp(uLantern,0.,1.3));
+  }
+
+  // rain: two sheared layers of falling STREAKS — 2-3 cell dashes aligned with
+  // the shear (a dash sweeps down through its slot, then re-rolls); frozen
+  // dashes when motion is off
+  {
+    float rs = WT;
+    float c1 = floor(cell.x + cell.y*.18);
+    float p1 = (cell.y + rs*34.)/3.0;
+    float d1 = step(.965, hash(vec2(c1+3., floor(p1)))) * step(fract(p1), .70);
+    float c2 = floor(cell.x + cell.y*.10);
+    float p2 = (cell.y*.7 + rs*23.)/2.0;
+    float d2 = step(.975, hash(vec2(c2+11., floor(p2)))) * step(fract(p2), .60);
+    // rain inside the beam footprint glows warm: the same fan-plane crossing
+    // the sky sheet uses, evaluated for this cell's own ray — streaks light up
+    // as the optic sweeps across them and go dark again when it passes
+    float rg = 0.;
+    {
+      vec2 B2r = vec2(cos(uBeamAng), sin(uBeamAng));
+      vec2 N2r = vec2(-B2r.y, B2r.x);
+      float denR = dot(FW.xz, N2r);
+      if(abs(denR) > 0.03){
+        vec3 roR = TARGET + RT*uv.x + UP*uv.y - FW*20.;
+        float tSR = dot(LAMP.xz - roR.xz, N2r) / denR;
+        if(tSR > 0.){
+          vec3 qSR = roR + FW*tSR;
+          if(dot(qSR.xz - LAMP.xz, B2r) > 0.4 || dot(qSR.xz - LAMP.xz, -B2r) > 0.4)
+            rg = beamGate(qSR);
+        }
+      }
+    }
+    float ra = clamp(d1*.40 + d2*.34, 0., 1.)*.55;
+    vec3 rainC = mix(vec3(.45,.53,.64), vec3(1.0,0.76,0.42), clamp(rg*2.2,0.,1.));
+    c = mix(c, rainC, clamp(ra*(1.0 + 1.6*rg), 0., 1.));
+    c = mix(c, c*vec3(.90,.985,1.08), .25);     // stormy cool grade
+  }
+
+  // dithered-alpha blob frame: the diorama dissolves into the dark page
+  vec2 bd = uv - vec2(0.0, 0.35); bd.y *= 1.18;
+  float ba = atan(bd.y, bd.x);
+  vec2 bdir = vec2(cos(ba), sin(ba));
+  float R = 3.30 + 0.70*(fbm3(bdir*1.5 + 4.7) - .5) + 0.12*noise(bdir*4. + WT*.05);
+  float alpha = smoothstep(R, R-0.42, length(bd));
+  vec3 bg = uPal[0];
+  float th = bayer8(cell);
+  if(alpha < th*.98 + .01){ gl_FragColor = vec4(bg,1.); return; }
+
+  // palette quantization with ordered dithering between the 2 nearest colours
+  c = clamp(c, 0., 1.) * vec3(.95, 1.0, 1.08);
+  float d1=1e9, d2=1e9; vec3 c1=bg, c2=bg;
+  for(int i=1;i<16;i++){
+    vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
+    if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
+  }
+  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
+}`;
+
+const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+
+const PALETTE = ['#0a0d13', // 0 page / night void
+  '#101826','#1b2a40','#2c425e','#4a6a8e',            // sky: deep -> moonlit cloud
+  '#7593b3','#a8c2d8','#e9f2f8',                      // pale steel, foam, spray white
+  '#1c150d','#3a2c1c','#5a4630',                      // storm rock
+  '#8a2a1a','#d97e35','#ffc267','#ffedbe',            // rust, amber, warm bright, hot core
+  '#2a3546'];                                         // hull slate
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
+if(!gl) throw new Error('WebGL not available in this browser/view');
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog); if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog,'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n + '[0]');
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
+gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
+
+const SCALE = 2.7, PX_CSS = 3;
+const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
+let dpr = 1;
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = canvas.getBoundingClientRect();
+  canvas.width = Math.round(r.width*dpr); canvas.height = Math.round(r.height*dpr);
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+addEventListener('resize', resize); resize();
+
+// --- camera maths mirrored in JS so the cursor lands on the sea plane
+const TARGET = [0.1, 1.1, 0];
+const LAMPXZ = [-1.7, -0.75];
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x/l); };
+const fw = norm([-1,-.5,-1]);
+const rt = norm([-fw[2], 0, fw[0]]);
+const up = [rt[1]*fw[2]-rt[2]*fw[1], rt[2]*fw[0]-rt[0]*fw[2], rt[0]*fw[1]-rt[1]*fw[0]];
+function toSea(clientX, clientY){
+  const r = canvas.getBoundingClientRect();
+  const u = ((clientX - r.left) - r.width/2) / (r.height/2) * SCALE;
+  const v = -((clientY - r.top) - r.height/2) / (r.height/2) * SCALE;
+  const ro = [0,1,2].map(i => TARGET[i] + rt[i]*u + up[i]*v - fw[i]*20);
+  const t = -ro[1]/fw[1];
+  return [ro[0]+fw[0]*t, ro[2]+fw[2]*t];
+}
+
+// --- sea mirror (boat pose for the __boat hook)
+function swellJs(x, z, t){
+  return 0.095*Math.sin((x*0.82 + z*0.57)*1.5 - t*1.25)
+       + 0.055*Math.sin((x*-0.44 + z*0.90)*2.4 - t*1.85 + 1.7);
+}
+function boatPose(t){
+  const h = swellJs(1.4, 1.0, t*motion);
+  return { x:1.4, y:0.10 + h*0.9, z:1.0 };
+}
+
+// --- beam: constant sweep + a lean toward the cursor -------------------------
+const beam = { hover:false, hx:0, hz:0, lean:0, instant:false };
+function beamLean(t){
+  const sweep = t*0.85*motion;
+  if(!beam.hover) return { sweep, target:0 };
+  const ang = Math.atan2(beam.hz - LAMPXZ[1], beam.hx - LAMPXZ[0]);
+  let rel = ang - sweep;
+  rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+  return { sweep, target: Math.max(-0.55, Math.min(0.55, rel)) };
+}
+
+// --- boat lantern: nervous base flicker + SOS pattern ------------------------
+const SOS_U = 0.24;
+function sosLevel(dt){
+  if(dt < 0 || dt > 6.0) return -1;
+  const seq = [1,1,1, 3,3,3, 1,1,1];               // · · ·   — — —   · · ·
+  let t = 0;
+  for(const len of seq){
+    const on = len*SOS_U;
+    if(dt >= t && dt < t + on) return 1;
+    t += on + SOS_U;
+  }
+  return 0;
+}
+let sosT0 = -99;
+function lanternLevel(t){
+  const base = 0.40 + 0.13*Math.sin(t*7.3)*Math.sin(t*13.7 + 1.3);
+  const s = sosLevel(t - sosT0);
+  return Math.min(1.5, base + (s > 0 ? 1.15*s : 0));
+}
+
+const ripples = Array.from({length:8}, () => [0,0,-99,0]); let ripIdx = 0;
+function addRipple(x,z,t,s){ ripples[ripIdx] = [x,z,t,s]; ripIdx = (ripIdx+1)%8; }
+canvas.addEventListener('pointermove', e => { const [x,z] = toSea(e.clientX,e.clientY); Object.assign(beam,{hover:true,hx:x,hz:z,instant:false}); });
+canvas.addEventListener('pointerleave', () => beam.hover = false);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
+  const [x,z] = toSea(e.clientX,e.clientY); addRipple(x,z,clock(),0.9); sosT0 = clock(); blip('plop'); });
+
+// --- tiny synth (no assets, muted by default); created lazily on first gesture
+let AC = null, muted = true;
+function blip(kind){
+  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
+  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+  if(AC.state === 'suspended') AC.resume();
+  const t = AC.currentTime;
+  if(kind==='plop'){
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+    o.frequency.setValueAtTime(380,t); o.frequency.exponentialRampToValueAtTime(80,t+.13);
+    g.gain.setValueAtTime(.16,t); g.gain.exponentialRampToValueAtTime(.001,t+.15);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.17);
+  } else if(kind==='slam'){                 // wave hitting the rocks
+    const b=AC.createBuffer(1, AC.sampleRate*.5|0, AC.sampleRate), d=b.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.6);
+    const s=AC.createBufferSource(); s.buffer=b;
+    const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.setValueAtTime(520,t);
+    f.frequency.exponentialRampToValueAtTime(140,t+.45);
+    const g=AC.createGain(); g.gain.value=.5;
+    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+  } else if(kind==='thunder'){              // rolls in ~0.45 s after the flash
+    const b=AC.createBuffer(1, AC.sampleRate*1.4|0, AC.sampleRate), d=b.getChannelData(0);
+    for(let i=0;i<d.length;i++){ const u=i/d.length;
+      d[i]=(Math.random()*2-1)*Math.pow(1-u,1.1)*(0.55+0.45*Math.sin(u*40+2.0)); }
+    const s=AC.createBufferSource(); s.buffer=b;
+    const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.setValueAtTime(190,t+0.45);
+    f.frequency.exponentialRampToValueAtTime(60,t+1.7);
+    const g=AC.createGain(); g.gain.setValueAtTime(.0001,t); g.gain.setValueAtTime(.42,t+0.45);
+    g.gain.exponentialRampToValueAtTime(.0001,t+1.75);
+    s.connect(f).connect(g).connect(AC.destination); s.start(t+0.45);
+  } else if(kind==='horn'){                 // distant foghorn
+    const g=AC.createGain();
+    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(.07,t+.25);
+    g.gain.setValueAtTime(.07,t+1.1); g.gain.exponentialRampToValueAtTime(.0001,t+1.7);
+    const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=260;
+    for(const fr of [87.3, 110.0]){
+      const o=AC.createOscillator(); o.type='sine'; o.frequency.value=fr;
+      o.connect(f); o.start(t); o.stop(t+1.8);
+    }
+    f.connect(g).connect(AC.destination);
+  }
+}
+function setMuted(m){ muted = m;
+  const b = document.getElementById('bSound');
+  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted); });
+const bSound = document.getElementById('bSound');
+if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
+
+// --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
+let last = 0, lastSlamCyc = -1, lastHornCyc = -1, lastWakeCyc = -1, lastFlashCyc = -1;
+function frame(t){
+  const dt = Math.min(.05, Math.max(0, t-last)); last = t;
+  // beam lean: eased live, exact when a hook requests it (keeps __renderAt deterministic)
+  const bl = beamLean(t);
+  if(beam.instant){ beam.lean = bl.target; beam.instant = false; }
+  else beam.lean += (bl.target - beam.lean) * Math.min(1, dt*4);
+  // scheduled life
+  if(motion){
+    const sc = Math.floor(t/3.2);
+    if(t/3.2 - sc >= 0.88 && lastSlamCyc !== sc){ lastSlamCyc = sc; blip('slam'); }
+    const hc = Math.floor(t/23);
+    if(t/23 - hc >= 2.0 && lastHornCyc !== hc){ lastHornCyc = hc; blip('horn'); }
+    const wc = Math.floor(t/2.6);
+    if(lastWakeCyc !== wc){ lastWakeCyc = wc;
+      const B = boatPose(t);
+      addRipple(B.x - 0.925, B.z + 0.381, t, 0.45); }
+    const fc = Math.floor(t/9.0);           // thunder trails the shader's flash cycle
+    if(lastFlashCyc !== fc){ lastFlashCyc = fc; blip('thunder'); }
+  }
+  gl.uniform2f(U('uRes'), canvas.width, canvas.height);
+  gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
+  gl.uniform1f(U('uMotion'), motion);
+  gl.uniform1f(U('uBeamAng'), bl.sweep + beam.lean);
+  gl.uniform1f(U('uLantern'), lanternLevel(t));
+  gl.uniform4fv(U('uRip'), new Float32Array(ripples.flat()));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+let manual = false;
+window.__renderAt = t => { manual = true; frame(t); };
+window.__hover = (on,x,z) => { Object.assign(beam,{hover:!!on,hx:x||0,hz:z||0,instant:true}); };
+window.__poke = (x,z,t) => { addRipple(x,z,(t===undefined?clock():t),0.9); sosT0 = (t===undefined?clock():t); };
+window.__sos = t => { sosT0 = (t===undefined?clock():t); };
+window.__boat = t => boatPose(t===undefined?clock():t);
+window.__sound = on => setMuted(!on);
+(function loop(){ if(!manual) frame(clock()); requestAnimationFrame(loop); })();
+}catch(e){ const card=document.querySelector('.err');
+  if(card){ card.textContent = 'render error — ' + (e.message||e); card.classList.add('show'); }
+  const m=document.querySelector('.meta .hints'); if(m) m.textContent = 'error: ' + (e.message||e);
+  if(console.error) console.error(e); }
+</script>
+</body>
+</html>
