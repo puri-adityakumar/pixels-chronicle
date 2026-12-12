@@ -44,8 +44,8 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">BIOLUM VISION</div><div class="err"></div></div>
   <div class="meta">
-    <span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / The Wreck</span>
-    <span class="hints">Move the lamp · Tap to flicker</span>
+    <span><b>Small plays</b> — The Wreck</span>
+    <span class="hints">hover: lamp follows · click: lamp sputters · V: biolum vision · S: sound</span>
   </div>
   <div class="btns">
     <button id="bVision">biolum vision (V)</button>
@@ -566,7 +566,14 @@ vec4 shadeObj(vec3 p, float m, float t, vec3 rd){
     c = c*.22 + jc*(.55+.30*jp);
     heat = .60+.25*jp;
   }
-  float fog = 1.-exp(-max(0., t-19.2)*.34);
+  if(m < 8.5){
+    float crest = smoothstep(.26,.77,n.y) + .55*(1.-smoothstep(.05,.27,abs(dot(n,rd))));
+    float ripple = noise(p.xz*4. + p.y*2. + uTime*uMotion*.24);
+    c += vec3(.06,.43,.49)*crest*(.28+.72*smoothstep(.39,.70,ripple));
+  } else if(m < 11.5){
+    c += vec3(.43,.25,.05)*smoothstep(-.2,.8,n.y);
+  }
+  float fog = 1.-exp(-max(0., t-19.2)*.22);
   c = mix(c, fogCol(p), fog);
   gBio = mix(heat, .07, fog*.55);   // bio vision sees through the murk
   return vec4(c, 1.);
@@ -795,7 +802,9 @@ void main(){
     ray *= smoothstep(-2.1, 1.2, uv.y) * (.62 + .38*smoothstep(.4, 2.2, uv.y));
     ray *= mix(1., .55 + .45*noise(vec2(uTime*.35,9.1)), uMotion);
     ray *= clamp((tHit - 13.)/9., 0., 1.);       // lives in the open water column, occluded by the wreck
-    c = mix(c, vec3(.26,.43,.58), clamp(ray*.95, 0., .85));
+    c = mix(c, vec3(.15,.60,.72), clamp(ray*1.18, 0., .85));
+    float shaft = 1.-smoothstep(.72,1.,length(uv/vec2(3.2,2.56)));
+    col.a = max(col.a, smoothstep(.06,.36,ray)*shaft*.88);
     gBio = max(gBio, ray*.24);
   }
   c = beamGlow(c, ro, rd, tHit);
@@ -809,7 +818,7 @@ void main(){
   if(col.a < th*.98 + .01){ gl_FragColor = vec4(bg,1.); return; }
 
   c = clamp(c, 0., 1.);
-  c = mix(c*vec3(.92,1.02,1.14), c, uVision);  // cool deep-water grade (normal mode)
+  c = mix(c*vec3(1.08,1.48,1.42), c, uVision);  // cool deep-water grade (normal mode)
   c = mix(c, bioRamp(gBio), uVision);
 
   float d1=1e9, d2=1e9; vec3 c1=bg, c2=bg;
@@ -818,17 +827,18 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#05070e', // 0 page — near-black abyss
-  '#0c1626','#14284a','#1f3d66','#2a5480',            // deep water steps (spread for form read)
-  '#3d6f9a','#5c4a33','#8a6f4a','#c9a05e',            // haze, warm sand/brass
+  '#091930','#103553','#134e6d','#2a5480',            // deep water steps (spread for form read)
+  '#208e9b','#5c4a33','#8a6f4a','#c9a05e',            // haze, warm sand/brass
   '#f6d992','#1a2836','#35505f',                      // lamp hot, hull/suit, steel
-  '#4fa8c8','#7fd4e8','#b8ecf7','#ddf2e4'];           // jelly cyans -> lure pale
+  '#38d8c1','#85ffdf','#b8ecf7','#ddf2e4'];           // jelly cyans -> lure pale
 
 const PALETTE_V = ['#010408', // 0 vision void
   '#03101a','#052130','#083a44','#0b5a54',            // cold blue -> teal

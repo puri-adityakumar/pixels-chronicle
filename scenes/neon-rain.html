@@ -35,8 +35,8 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / Neon Rooftop</span>
-  <span>Tap to change the sign</span></div>
+  <div class="meta"><span><b>Small plays</b> — Neon Rooftop</span>
+  <span>hover: umbrella leans · click: rewire the neon · C: signs · S: sound</span></div>
   <div class="btns"><button id="bSigns">signs: SYNTH (C)</button><button id="bSound">sound off (S)</button></div>
 </div>
 
@@ -343,6 +343,11 @@ vec4 shadeObj(vec3 p, float m, vec3 rd){
   if(m>11.5) return vec4(uNeonA*(.12+.88*blink()), 1.);                              // beacon
   vec3 n = calcN(p);
   vec3 c = matCol(m,p,n);
+  if(m < 1.5){
+    vec2 a = (p.xy-SAX)*vec2(2.,.82);
+    vec2 b = (p.xy-SBX)*vec2(2.,.82);
+    c += .64*(uNeonA*buzzA()*exp(-dot(a,a)) + uNeonB*buzzB()*exp(-dot(b,b)));
+  }
   float dif = max(dot(n,L),0.) * shadow(p+n*.02, L);
   c *= .40 + .70*dif + .15*max(n.y,0.)
      + .10*max(dot(n, normalize(vec3(0.,.25,1.))),0.);   // faint street-side fill so forms read
@@ -375,12 +380,12 @@ vec4 shadeObj(vec3 p, float m, vec3 rd){
     float gA = 1./(1. + dot(dA,dA)*.30), gB = 1./(1. + dot(dB,dB)*.30);
     float face = .35 + .65*max(n.y,0.) + .45*max(dot(n, normalize(vec3(0.,.4,1.))),0.);
     float hot = (m>8.5 && m<9.5) ? 1.6 : 1.;   // wet canopy sheen
-    c += (uNeonA*buzzA()*gA + uNeonB*buzzB()*gB) * .21 * face * hot;
+    c += (uNeonA*buzzA()*gA + uNeonB*buzzB()*gB) * .46 * face * hot;
     if(m>6.5 && m<8.6){                          // figure body: dual neon edges
       float rimF = pow(1.-max(dot(n,-rd),0.), 2.2);
       float sA = clamp(-n.x*1.4+.30, 0., 1.);    // left-facing -> sign A
       float sB = clamp( n.x*1.4+.30, 0., 1.);    // right-facing -> sign B
-      c += (uNeonA*buzzA()*sA + uNeonB*buzzB()*sB) * rimF * .55;
+      c += (uNeonA*buzzA()*sA + uNeonB*buzzB()*sB) * (.11 + rimF*.84);
       if(m>7.5 && m<8.5) c += vec3(1.,.70,.42)*(.10+.28*headlights().y); // warm face
       if(p.y<.34) c += mix(uNeonB,vec3(1.),.2)*buzzB()*.10*(1.-p.y/.34); // trim on boots
     }
@@ -546,6 +551,10 @@ vec4 groundShade(vec3 p, vec3 rd){
     float ft = fract(uTime*uMotion/per + h1*7.);
     float e = pow(max(1.-ft/.14, 0.), 2.) * exp(-dot(fc,fc)*48.);
     c += vec3(.62,.70,.86) * e * (1.-pud) * 1.15; }
+  float broken = noise(vec2(q.x*3.,q.y*27.-uTime*uMotion*.8));
+  vec2 strips = q.x-vec2(SAX.x,SBX.x)+(broken-.5)*.34;
+  vec2 gleam = exp(-strips*strips*5.)*(.24+.76*step(.51,broken));
+  c += (uNeonA*gleam.x*fA + uNeonB*gleam.y*fB)*(.28+.43*pud);
   c = mix(c, vec3(.58,.66,.80), clamp(ring,0.,1.)*.6);
   c = mix(c, vec3(.50,.58,.72), step(.85, noise(q*16. + uTime*3.2*uMotion))*pud*.4);  // rain stipple
   float sh = shadow(p+vec3(0.,.01,0.), L);
@@ -646,7 +655,7 @@ void main(){
   float th = bayer8(cell);
   if(col.a < th*.98 + .01){ gl_FragColor = vec4(bg,1.); return; }
 
-  vec3 c = clamp(col.rgb,0.,1.);
+  vec3 c = clamp(col.rgb*vec3(1.32,1.12,1.46),0.,1.);
   {  // rain: three sheared dash layers (wind blows +x); near layer long + bright,
     // far layers faint; hot cores protected so drops don't hole-punch the tubes
     float rs = uTime*uMotion;
@@ -669,15 +678,16 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 // palette: fixed night slots 0-8 + 15, neon slots 9-14 rebuilt per scheme
-const BASE_PAL = ['#05060a','#0b0d14','#12151f','#1b2030','#2a3145',
-                  '#3e4760','#59657f','#8b95a8','#d9dee8'];
+const BASE_PAL = ['#05060a','#0b0d14','#141329','#222144','#383461',
+                  '#535780','#59657f','#8b95a8','#d9dee8'];
 const WARM = '#e8e4d8';
 const SCHEMES = [
   { name:'SYNTH',   a:'#ff2f88', b:'#23d6e8' },

@@ -34,7 +34,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / Blue Hour Run</span><span class="hints">Tap for a snow gust</span></div>
+  <div class="meta"><span><b>Small plays</b> — Blue Hour Run</span><span class="hints">hover: aurora shimmers · click: snow gust + bark · S: sound</span></div>
   <div class="btns"><button id="bSound">sound off (S)</button></div>
 </div>
 
@@ -307,6 +307,7 @@ vec4 shadeObj(vec3 p, float m){
     float tm = smoothstep(.40,.52,q.z) * smoothstep(.14,.06, length(q.xy-vec2(0.,.11)));
     c = mix(c, vec3(.98,.70,.36), tm*.55);         // lamplight in the entrance mouth
   }
+  if(m > 2.5) c += vec3(.10,.36,.39)*smoothstep(.5,.88,n.y);
   return vec4(c, 1.);
 }
 
@@ -544,7 +545,7 @@ vec3 shadeSky(vec2 uv, float horY){
   c = mix(c, vec3(.13,.22,.33), smoothstep(.010, 0., h - r2)*.9);
   vec2 sid = floor(vec2(uv.x*22., (uv.y-horY)*30.));
   float s = hash(sid);
-  float star = step(.982, s) * smoothstep(.45,.9,h) * (.55 + .45*uMotion*sin(uTime*2. + s*40.));
+  float star = step(.969, s) * smoothstep(.45,.9,h) * (.55 + .45*uMotion*sin(uTime*2. + s*40.));
   c = mix(c, vec3(.95,.97,1.), star*.85);
   vec3 A = aurora(uv, horY);
   float u0 = uMouse.x - TARGET.x;                   // fw.x = 0: screen u == ground x
@@ -557,7 +558,10 @@ vec3 shadeSky(vec2 uv, float horY){
     float pk = max(A.r, max(A.g, A.b));
     A *= pk/(pk + max(pk - .62, 0.)*2.2 + 1e-4);
   }
-  c += A * smoothstep(.005,.10,h);
+  c += A * vec3(.96,1.25,1.09) * smoothstep(.005,.10,h);
+  vec2 moon = uv - vec2(1.44,horY+.74);
+  c += vec3(.22,.25,.42)*exp(-dot(moon,moon)*12.);
+  if(length(moon)<.177 && length(moon-vec2(.074,.054))>.161) c = vec3(.99,.99,1.);
   return c;
 }
 
@@ -603,18 +607,19 @@ void main(){
     vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#f2f5f7', // 0 page
-  '#10131f','#1c2240','#303c6b',                      // night ink / indigo
-  '#4a4385','#6f61b0','#9d90d4',                      // violet ramp
-  '#0d4f5e','#1a8390','#45b7ae','#96e2d5',            // teal ramp
-  '#b7c5d8','#e7edf6','#fcfeff',                      // snow shadow / light / sparkle
-  '#f2b25a','#cf607f'];                               // warm amber, rose fringe
+  '#10131f','#1c2240','#243779',                      // night ink / indigo
+  '#513a9c','#8155c3','#9d90d4',                      // violet ramp
+  '#0d4f5e','#1a8390','#21d69e','#91ffda',            // teal ramp
+  '#a6bdeb','#e7edf6','#fcfeff',                      // snow shadow / light / sparkle
+  '#f2b25a','#f5446b'];                               // warm amber, rose fringe
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });

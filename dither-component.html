@@ -33,7 +33,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b><a href="index.html" style="color:inherit">← Small Plays</a></b> / Fish Pond</span><span>Tap to toss a pebble near the lily pad</span></div>
+  <div class="meta"><span><b>Small plays</b> — Fishing</span><span>hover: fish follow · click: pebble (near pad: frog plops) · S: sound</span></div>
   <div class="btns"><button id="bSound">sound off (S)</button></div>
 </div>
 
@@ -313,7 +313,8 @@ vec3 shadeObj(vec3 p, vec3 rd, float m){
   vec3 c = matCol(m,p,n);
   float dif = max(dot(n,L),0.) * shadow(p+n*.01, L);
   float top = .12*max(n.y,0.);
-  return c*(.30 + .70*dif + top);
+  float rim = 1. - smoothstep(.08,.32,abs(dot(n,rd)));
+  return c*(.36 + .82*dif + top) + vec3(.21,.32,.38)*rim;
 }
 
 vec4 shadeWater(vec3 p, vec3 rd){
@@ -329,6 +330,10 @@ vec4 shadeWater(vec3 p, vec3 rd){
   vec3 c = mix(mid, deep, smoothstep(.0,2.5,R-r)*.55 + (n1-.5)*.6);
   float streak = smoothstep(.62,.70, n2*0.6 + n1*0.55);
   c = mix(c, lite, streak*.75);
+  vec2 ripple = vec2(q.x-q.y,(q.x+q.y)*4.);
+  float caustic = noise(ripple*2.2 + n1*3. + uTime*uMotion*.32);
+  c += vec3(.04,.14,.10)*smoothstep(.48,.70,caustic);
+  c = mix(c,vec3(.91,1.,1.),smoothstep(.81,.9,caustic)*.75);
   // fish (dark shapes under the surface)
   for(int i=0;i<4;i++){
     vec4 f = uFish[i];
@@ -446,13 +451,14 @@ void main(){
 
   // palette quantization with ordered dithering between the 2 nearest colours
   vec3 c = clamp(col.rgb,0.,1.);
-  c *= vec3(.90,1.0,1.16);             // night grade: cool blue push before quantizing
+  c *= vec3(1.02,1.06,1.09);             // night grade: cool blue push before quantizing
   float d1=1e9, d2=1e9; vec3 c1=bg, c2=bg;
   for(int i=1;i<16;i++){
     vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
@@ -460,9 +466,9 @@ const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbfbfa', // 0 page
   '#1b1f2a','#3a4150','#6f7a88','#f2efe8',            // darks / whites
-  '#2f6f80','#4e97a6','#8cc6cd','#d3ecee',            // water
-  '#3b2516','#7a4e2b','#b98450','#e2b57e',            // wood
-  '#c2352f','#e3a37f','#3d5b8f'];                     // red, skin, shirt
+  '#145e76','#2399a5','#68d7cd','#d3ecee',            // water
+  '#3b2516','#7a4e2b','#d68d4c','#ffd590',            // wood
+  '#ee4233','#e3a37f','#253f6b'];                     // red, skin, shirt
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });

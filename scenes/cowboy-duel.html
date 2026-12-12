@@ -36,8 +36,9 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta">
-    <span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / High Noon Duel</span>
-    <span class="say">Tap when the bell rings.</span>
+    <span><b>Small plays</b> — High Noon Duel</span>
+    <span class="say">Wait for the bell… then click fast to outdraw him.</span>
+    <span>hover: sun glare · click: draw · S: sound</span>
   </div>
   <div class="btns"><button id="bSound">sound off (S)</button></div>
 </div>
@@ -425,8 +426,19 @@ vec4 shadeObj(vec3 p, float m){
   vec3 c = matCol(m, p, n);
   float dif = max(dot(n, L), 0.0) * shadow(p + n*0.02, L);
   c *= vec3(0.48,0.42,0.34) + vec3(0.70,0.66,0.58)*dif + 0.16*max(n.y, 0.0);   // warm noon shadow: keeps darks on the brown axis
-  if (m > 6.5 && m < 7.5) c = mix(c, vec3(0.85,0.34,0.22), 0.6);               // hero accent: the bandana keeps its red even in the hat-brim shadow (there it dithers into brown and vanishes)
+  if (m > 6.5 && m < 7.5) c = mix(c, vec3(0.95,0.23,0.10), 0.86);               // hero accent: the bandana keeps its red even in the hat-brim shadow (there it dithers into brown and vanishes)
   c = fxLayer(p, c);
+  if(m < 4.5){
+    float rim = 1. - smoothstep(.1,.32,abs(dot(n,normalize(vec3(1.,.62,1.)))));
+    c += vec3(.64,.34,.08)*rim*max(0.,n.y+.45);
+    if(m > 3.5) c = mix(c,vec3(.18,.28,.36),.62);
+  }
+  if(m > 4.5 && m < 5.5){
+    vec2 bricks = vec2((p.x+p.z)*4.,p.y*9.);
+    bricks.x += .5*mod(floor(bricks.y),2.);
+    c *= .85+.22*hash(floor(bricks));
+    c *= .84+.16*step(.09,min(fract(bricks.x),fract(bricks.y)));
+  }
   float r = length(p.xz - BLOB);                          // far objects melt into the haze
   float R = blobR(p.xz - BLOB);
   float hz = smoothstep(1.6, R - 0.35, r);                // aerial perspective, matches the ground
@@ -541,17 +553,18 @@ void main(){
     d += dv.g*dv.g*1.6*step(dv.g, 0.0);                                          // hue-faithful v2: candidate greener than the pixel (dv.g<=0) is penalized, so warm mid-tones stop racing cactus olive (lit cactus G sits above the entry: dv.g>0, untouched)
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbfbfa',                                       // 0 page
-  '#26180e','#452c16','#6b4522','#8a5a3c',                        // umber, dark brown, mid brown, saddle
-  '#8f6432','#b98d4f','#d9b878','#eedca8',                        // ochre, tan, pale sand, cream
-  '#f8f0d8','#a3742f','#9c3d2a','#cf9a66',                        // glare white, rust, faded red, skin
-  '#7c8a94','#4a5560','#5d6e4a'];                                 // steel lt, steel dk, cactus — exactly 16: uPal is declared [16] and the shader loops 0..15 (a 17th entry here made uniform3fv over-upload, which strict drivers reject wholesale)
+  '#261722','#50281e','#6b4522','#ae5537',                        // umber, dark brown, mid brown, saddle
+  '#8f6432','#b98d4f','#eeb368','#eedca8',                        // ochre, tan, pale sand, cream
+  '#f8f0d8','#a3742f','#d5381e','#cf9a66',                        // glare white, rust, faded red, skin
+  '#7c8a94','#2e5264','#43755a'];                                 // steel lt, steel dk, cactus — exactly 16: uPal is declared [16] and the shader loops 0..15 (a 17th entry here made uniform3fv over-upload, which strict drivers reject wholesale)
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
@@ -678,7 +691,7 @@ function say(t, st){
   else if (st.outcome === 2 && st.oT < st.bt) k = 'Jumped the gun — wait for the bell.';
   else if (st.outcome === 2) k = 'Too slow — you are sitting in the dust.';
   else if (t >= st.bt) k = 'The bell! Click fast!';
-  else k = 'Tap when the bell rings.';
+  else k = 'Wait for the bell… then click fast to outdraw him.';
   if (k !== lastSay){ lastSay = k; if(sayEl) sayEl.textContent = k; }
 }
 

@@ -34,7 +34,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / Koi Garden</span><span>Tap to feed the koi</span></div>
+  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>hover: koi follow · click: toss feed · F: feed · S: sound</span></div>
   <div class="btns">
     <button id="bFeed">toss feed (F)</button>
     <button id="bSound">sound off (S)</button>
@@ -325,9 +325,14 @@ vec3 shadeObj(vec3 p, float m){
   vec3 c = matCol(m,p,n);
   float dif = max(dot(n,L),0.) * shadow(p+n*.015, L);
   float amb = .40 + .18*max(n.y,0.);
+  if(m > 1.5 && m < 2.5) c = mix(vec3(.50,.12,.06),vec3(.92,.30,.12),max(n.y,0.));
+  vec2 foliage = vec2(p.x-p.z, p.y*1.4-.5*(p.x+p.z));
+  if(m > 4.5 && m < 5.5) c *= .85+.32*step(.55,noise(foliage*9.));
   if(m>3.5 && m<4.5){  // blossom: bistable pink/deep-red (the palette has no muted dusty-rose;
     float s = smoothstep(.15,.42,dif);          // a mid tone always falls into the wood/skin band)
-    c *= mix(vec3(.42,.20,.26), vec3(1.0,.92,.94), s) + vec3(.10,.06,.08)*amb; }
+    float cluster = noise(foliage*8.)+.16*s+.09*n.y;
+    c = mix(vec3(.78,.20,.24),vec3(1.,.62,.74),smoothstep(.27,.48,cluster));
+    c = mix(c,vec3(1.,.98,.95),smoothstep(.78,.87,cluster)); }
   else if(m>7.5 && m<8.5){  // tunic: bistable red — any red darker than ~(.62,.19,.15)
     c *= .80 + .25*smoothstep(.1,.5,dif);       // quantizes to wood-brown and the child melts into the rail
   }
@@ -346,7 +351,7 @@ vec4 shadeWater(vec3 p, vec3 rd){
   float pd = pondD(q);
   float n1 = fbm(q*1.5 + vec2(wt*.09, -wt*.05));
   float n2 = fbm(q*3.1 - vec2(wt*.15, wt*.04));
-  vec3 deep = vec3(.16,.34,.30), mid = vec3(.27,.49,.42), lite = vec3(.62,.80,.68);
+  vec3 deep = vec3(.05,.26,.28), mid = vec3(.13,.56,.50), lite = vec3(.62,.80,.68);
   vec3 c = mix(mid, deep, smoothstep(0., 1.5, -pd)*.45 + (n1-.5)*.35);
   float band = fbm(vec2(q.x*.9, q.y*3.2) + vec2(-wt*.06, wt*.04));   // elongated sun bands
   c = mix(c, vec3(.73,.87,.73), smoothstep(.50,.72, band)*.9);       // lifted so bands survive the arch shadow
@@ -518,7 +523,7 @@ vec4 shadeGround(vec3 p){
   float alpha = smoothstep(R-.5, R, r); alpha = 1.-alpha;
   if(alpha < .02) return vec4(vec3(.5,.55,.45), 0.);
   float n1 = fbm(q*.85), n2 = fbm(q*2.3 + 3.1);
-  vec3 c = mix(vec3(.50,.58,.33), vec3(.36,.46,.24), n1*.7 + n2*.3);
+  vec3 c = mix(vec3(.58,.73,.34), vec3(.24,.45,.21), n1*.7 + n2*.3);
   c = mix(c, vec3(.60,.66,.38), smoothstep(.58,.78, fbm(q*1.3+7.))*.5);  // sunlit patches
   c = mix(c, vec3(.28,.37,.20), smoothstep(.55,.75, fbm(q*2.9+13.))*.22);
   // petals settled under the cherry tree (fixed scatter)
@@ -591,18 +596,19 @@ void main(){
     vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbf6ec', // 0 warm page
-  '#2b241d','#5c7a40','#8aa860','#c2d189',            // dark / lawn greens
-  '#3f6b5e','#67998a','#9fc4ab',                      // pond teals
+  '#2b241d','#3b7138','#83ab4b','#c2d189',            // dark / lawn greens
+  '#195e59','#35998b','#9ad6b5',                      // pond teals
   '#7c4f2c','#a97644','#d6a870',                      // bridge wood
-  '#f0efe6','#e08a3c','#c0392b',                      // koi white / orange / red
-  '#f2b4c2','#e8b48c'];                               // petal pink, skin
+  '#f0efe6','#e08a3c','#ca3825',                      // koi white / orange / red
+  '#ff9fb9','#e8b48c'];                               // petal pink, skin
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
@@ -620,7 +626,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.95, PX_CSS = 3;
+const SCALE = 2.43, PX_CSS = 3;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){

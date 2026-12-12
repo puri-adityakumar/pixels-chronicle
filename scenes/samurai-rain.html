@@ -43,7 +43,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">STILLNESS FOCUS</div><div class="err"></div></div>
-  <div class="meta"><span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / Rain Duel</span><span>Tap to strike</span></div>
+  <div class="meta"><span><b>Small plays</b> — Rain Duel</span><span>hover: spirit glint · click: the strike · V: stillness focus · S: sound</span></div>
   <div class="btns"><button id="bStill">stillness focus (V)</button><button id="bSound">sound off (S)</button></div>
 </div>
 
@@ -355,7 +355,9 @@ vec3 shadeObj(vec3 p, float m){
   }                                                            // is constant)
   if(m < 6.5){                        // moon-rim so the duelists cut out of the night
     float rim = pow(1. - max(dot(n, normalize(vec3(.64,.384,.64))), 0.), 2.2);
-    c += rim * vec3(.15,.18,.25);
+    c += rim * vec3(.36,.58,.74);
+    if(m > 2.5 && m < 3.5) c = mix(c,vec3(.98,.68,.24),.64+.24*dif);
+    if(m < 2.5) c *= m < 1.5 ? vec3(.52,.62,.75) : vec3(.86,1.22,1.18);
   } else {                            // aerial haze: grove recedes, duel stays crisp
     c = mix(c, vec3(.52,.60,.74), smoothstep(19., 23., gT)*.5);
   }
@@ -503,7 +505,12 @@ void main(){
   vec3 c;
   if(!page){
     c = clamp(col.rgb,0.,1.);
-    c *= vec3(.92,.99,1.14);             // cool night grade before quantizing
+    c *= vec3(.87,1.03,1.11);
+    if(gFig < .5){
+      vec3 lamp = vec3(-1.55,.40,.10) - TARGET;
+      vec2 d = uv+drift-vec2(dot(lamp,rt),dot(lamp,up));
+      c += vec3(1.,.48,.10)*exp(-dot(d,d)*9.)*flicker();
+    }             // cool night grade before quantizing
 
     {  // low mist drifting across the grove floor
       vec3 wp = ro + rd*(h.x>0. && h.x<tw ? h.x : tw);
@@ -561,7 +568,7 @@ void main(){
     float st = clamp(n1*.38 + n2*.30 + n3*.40 + n4*.45, 0., 1.);
     float lum = dot(c, vec3(.333));
     vec3 rc = mix(vec3(.80,.88,.96), vec3(.44,.52,.68), smoothstep(.35,.75,lum));
-    c = mix(c, rc, st*(page ? .75 : .70));
+    c = mix(c, rc, st*(page ? .48 : mix(.61,.17,gFig)));
   }
   if(uStrike.w > .5){                    // the strike: ONE frame of arc, drawn as a
     float age = uTime - uStrike.z;       // ray-to-segment glow so it crosses open air
@@ -621,17 +628,18 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; d2c=d1c; d1=d; d1c=pc; } else if(d<d2){ d2=d; d2c=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = d2c - d1c;
+  float mixT = clamp(dot(c - d1c, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? d2c : d1c, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbfbfa', // 0 page
-  '#12161f','#1e2534','#303c52','#48597a',            // indigo darks -> steel
-  '#647a9c','#90a4c0','#dbe5ef','#f7fafc',            // steel lights -> white
+  '#12161f','#1e2534','#243958','#366283',            // indigo darks -> steel
+  '#668fa2','#90a4c0','#dbe5ef','#f7fafc',            // steel lights -> white
   '#152218','#24392a','#3a563c','#5b7b52',            // bamboo greens
-  '#7d6a44','#ab9058','#d6bd8a'];                     // straw hat
+  '#9b4f22','#ea902f','#ffe197'];                     // straw hat
 
 const PALETTE_S = ['#151a22', // 0 page in stillness focus
   '#1a1f27','#232830','#2e343d','#3c434e',            // greys (cool-steeped)
@@ -656,7 +664,7 @@ const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 gl.uniform3fv(U('uPalS'), new Float32Array(PALETTE_S.flatMap(hex)));
 
-const SCALE = 2.35, PX_CSS = 3;
+const SCALE = 2.08, PX_CSS = 3;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){

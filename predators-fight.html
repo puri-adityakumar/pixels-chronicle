@@ -46,8 +46,8 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">PREDATOR VISION</div><div class="err"></div></div>
   <div class="meta">
-    <span><b><a href="index.html" style="color:inherit">← Small Plays</a></b> / Jungle Hunt</span>
-    <span class="hints">Tap for a plasma strike</span>
+    <span><b>Small plays</b> — Predators: Jungle Hunt</span>
+    <span class="hints">hover: laser sight · click: plasma strike · F: rifle · V: vision · R: rain</span>
   </div>
   <div class="btns">
     <button id="bFire">rifle burst (F)</button>
@@ -419,6 +419,14 @@ vec4 shadeObj(vec3 p, float m){
     c += vec3(.10,.16,.08) * (1.-dif) * smoothstep(.15,-.5,n.y);
     c += vec3(.12,.15,.06) * step(.985, hash(floor(p.xz*14.)+floor(p.y*14.))) * (.35+.65*dif);  // leaf glints
   }
+  float rim = 1. - smoothstep(.10,.34,abs(dot(n,normalize(vec3(1.,.66,1.)))));
+  if(m > 2.5 && m < 3.5){
+    float leaves = noise(p.xz*6. + p.y*3.);
+    c += vec3(.24,.38,.07)*smoothstep(.36,.68,leaves)*smoothstep(-.15,.85,n.y);
+    c += vec3(.40,.40,.12)*rim*max(n.y,0.);
+  } else if(m > 3.5){
+    c += vec3(.42,.32,.12)*rim;
+  }
   return vec4(applyFx(p,c), 1.);
 }
 
@@ -553,12 +561,12 @@ void main(){
     ray *= mix(1., .78+.3*noise(vec2(uTime*.4,3.7)), uMotion);
     ray *= mix(1., .6, uVision);
     rayV = ray;
-    c = mix(c, vec3(.99,.94,.68), ray*.4);
+    c = mix(c, vec3(.99,.94,.68), ray*.65);
     float rd2 = length(wp.xz - vec2(.15,.1));      // dappled light: shafts LAND on the floor
     float dap = smoothstep(.52,.8, fbm(wp.xz*1.4 + vec2(uTime*.03*uMotion, 0.)+2.6));
     dap *= 1. - smoothstep(.9,1.6,wp.y);           // only under the canopy line
     dap *= 1. - smoothstep(blobR(wp.xz-vec2(.15,.1))-1.2, blobR(wp.xz-vec2(.15,.1))-.2, rd2); // stay inside the clearing
-    c = mix(c, vec3(.99,.93,.62), dap*.3);
+    c = mix(c, vec3(.99,.93,.62), dap*.44);
     gHeat = max(gHeat, dap*.22);
   }
   {  // ground mist: patchy low fog drifting across the clearing floor; sunlit where shafts cross
@@ -609,7 +617,8 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
@@ -617,8 +626,8 @@ const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbfbfa', // 0 page
   '#1b1f2a','#3a4150','#6f7a88','#f2efe8',            // darks / whites
-  '#2c4a2e','#4c7a45','#8fae6b','#22301f',            // jungle greens
-  '#3b2a1c','#6e4a2c','#b98f5e','#55613a',            // bark / hide / olive
+  '#185140','#3e8643','#b5cb57','#112f2c',            // jungle greens
+  '#3b2a1c','#6e4a2c','#eca858','#526d33',            // bark / hide / olive
   '#c2352f','#e3a37f','#5da838'];                     // laser red, skin, blood green
 
 const PALETTE_V = ['#14081f', // 0 viewfinder dark
