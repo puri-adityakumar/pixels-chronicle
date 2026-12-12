@@ -36,9 +36,8 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta">
-    <span><b>Small plays</b> — High Noon Duel</span>
-    <span class="say">Wait for the bell… then click fast to outdraw him.</span>
-    <span>hover: sun glare · click: draw · S: sound</span>
+    <span><b><a href="../index.html" style="color:inherit">← Small Plays</a></b> / High Noon Duel</span>
+    <span class="say">Tap when the bell rings.</span>
   </div>
   <div class="btns"><button id="bSound">sound off (S)</button></div>
 </div>
@@ -679,7 +678,7 @@ function say(t, st){
   else if (st.outcome === 2 && st.oT < st.bt) k = 'Jumped the gun — wait for the bell.';
   else if (st.outcome === 2) k = 'Too slow — you are sitting in the dust.';
   else if (t >= st.bt) k = 'The bell! Click fast!';
-  else k = 'Wait for the bell… then click fast to outdraw him.';
+  else k = 'Tap when the bell rings.';
   if (k !== lastSay){ lastSay = k; if(sayEl) sayEl.textContent = k; }
 }
 
