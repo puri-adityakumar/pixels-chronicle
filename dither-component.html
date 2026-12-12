@@ -33,8 +33,8 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Fishing</span><span>hover: fish follow · click: pebble (near pad: frog plops) · S: sound</span></div>
-  <div class="btns"><button id="bSound">sound off (S)</button></div>
+  <div class="meta"><span><b>Small plays</b> — Fish Pond</span><span>Tap for ripples. Try the lily pad.</span></div>
+  <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -542,35 +542,96 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   else { addRipple(x,z,t,1); blip('plop'); } });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.12;
+  const tail = AC.createGain();
+  tail.gain.value = 0.2;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const water = .049*leaves + .035*wind;
+      const drop = chime(t, 3.2, .22, 620, .013) + chime(t, 5, .75, 880, .009);
+      return water + drop + .007*Math.sin(tau*196*t)*swell;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='plop'){                       // pebble dropped in the pond
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(420,t); o.frequency.exponentialRampToValueAtTime(90,t+.12);
     g.gain.setValueAtTime(.18,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
   } else if(kind==='frog'){                // frog plopping off its pad (deeper plop)
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(260,t); o.frequency.exponentialRampToValueAtTime(70,t+.15);
     g.gain.setValueAtTime(.22,t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.2);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.2);
   } else if(kind==='splash'){              // heron strike
     const b=AC.createBuffer(1, AC.sampleRate*.3|0, AC.sampleRate), d=b.getChannelData(0);
     for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.8);
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=900; f.Q.value=.8;
     const g=AC.createGain(); g.gain.value=.3;
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted); });
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
 

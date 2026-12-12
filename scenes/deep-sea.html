@@ -45,11 +45,11 @@
   <div class="stage"><canvas id="c"></canvas><div class="hud">BIOLUM VISION</div><div class="err"></div></div>
   <div class="meta">
     <span><b>Small plays</b> — The Wreck</span>
-    <span class="hints">hover: lamp follows · click: lamp sputters · V: biolum vision · S: sound</span>
+    <span class="hints">Move the light. Tap to make it flicker.</span>
   </div>
   <div class="btns">
-    <button id="bVision">biolum vision (V)</button>
-    <button id="bSound">sound off (S)</button>
+    <button id="bVision">Glow (V)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
   </div>
 </div>
 
@@ -930,11 +930,57 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   const [x,z] = toGround(e.clientX,e.clientY); poke(x,z); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.39;
+  const tail = AC.createGain();
+  tail.gain.value = 0.29;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const current = wind*(.066 + .026*swell);
+      const drone = Math.sin(tau*82*t) + .56*Math.sin(tau*123*t + side*.44);
+      return current + .016*drone*(.5+.5*swell) + chime(t, 8, .64, 554, .012);
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='sputter'){                     // lamp dying: crackle + fall
     const b=AC.createBuffer(1, AC.sampleRate*.35|0, AC.sampleRate), d=b.getChannelData(0);
@@ -942,24 +988,39 @@ function blip(kind){
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=800; f.Q.value=.6;
     const g=AC.createGain(); g.gain.setValueAtTime(.25,t); g.gain.exponentialRampToValueAtTime(.001,t+.35);
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
     const o=AC.createOscillator(), g2=AC.createGain(); o.type='sawtooth';
     o.frequency.setValueAtTime(220,t); o.frequency.exponentialRampToValueAtTime(60,t+.3);
     g2.gain.setValueAtTime(.08,t); g2.gain.exponentialRampToValueAtTime(.001,t+.32);
-    o.connect(g2).connect(AC.destination); o.start(t); o.stop(t+.34);
+    o.connect(g2).connect(effects); o.start(t); o.stop(t+.34);
   } else if(kind==='vision'){               // sonar ping
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(620,t); o.frequency.exponentialRampToValueAtTime(940,t+.16);
     g.gain.setValueAtTime(.07,t); g.gain.exponentialRampToValueAtTime(.001,t+.2);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.22);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.22);
   }
 }
-function setMuted(m){ muted = m;
-  document.getElementById('bSound').textContent = muted ? 'sound off (S)' : 'sound on (S)';
-  document.getElementById('bSound').classList.toggle('on', !muted); }
+function setMuted(m){
+  const b = document.getElementById('bSound');
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 addEventListener('keydown', e => {
   if(e.key==='v' || e.key==='V') setVision(visionT < .5);
-  if(e.key==='s' || e.key==='S') setMuted(!muted);
+  if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
 });
 document.getElementById('bVision').addEventListener('click', () => setVision(visionT < .5));
 document.getElementById('bSound').addEventListener('click', () => setMuted(!muted));

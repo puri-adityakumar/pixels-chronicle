@@ -37,10 +37,9 @@
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta">
     <span><b>Small plays</b> — High Noon Duel</span>
-    <span class="say">Wait for the bell… then click fast to outdraw him.</span>
-    <span>hover: sun glare · click: draw · S: sound</span>
+    <span class="say">Tap when the bell rings.</span>
   </div>
-  <div class="btns"><button id="bSound">sound off (S)</button></div>
+  <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -644,18 +643,57 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return; tryDraw(clock()); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.14;
+  const tail = AC.createGain();
+  tail.gain.value = 0.12;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const gust = .42 + .58*swell;
+      const whistle = Math.sin(tau*294*t + 4*Math.sin(phase*4 + side));
+      return gust*(.091*wind + .014*leaves) + .008*whistle*gust*gust;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='bell'){
     [[523,.22,2.4],[659,.11,1.9],[784,.06,1.4]].forEach(fd => {
       const o=AC.createOscillator(), g=AC.createGain(); o.type='sine'; o.frequency.value=fd[0];
       g.gain.setValueAtTime(0.001,t); g.gain.exponentialRampToValueAtTime(fd[1],t+.015);
       g.gain.exponentialRampToValueAtTime(0.0008,t+fd[2]);
-      o.connect(g).connect(AC.destination); o.start(t); o.stop(t+fd[2]+.1);
+      o.connect(g).connect(effects); o.start(t); o.stop(t+fd[2]+.1);
     });
   } else if(kind==='shot' || kind==='shot2'){
     const b=AC.createBuffer(1, AC.sampleRate*.14|0, AC.sampleRate), d=b.getChannelData(0);
@@ -663,28 +701,43 @@ function blip(kind){
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=kind==='shot'?2600:1800;
     const g=AC.createGain(); g.gain.value=.35;
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
   } else if(kind==='thud'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(55,t+.16);
     g.gain.setValueAtTime(.22,t); g.gain.exponentialRampToValueAtTime(.001,t+.2);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.22);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.22);
   } else if(kind==='hammer'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
     o.frequency.setValueAtTime(1900,t);
     g.gain.setValueAtTime(.05,t); g.gain.exponentialRampToValueAtTime(.001,t+.04);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.05);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.05);
   } else if(kind==='flinch'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sawtooth';
     o.frequency.setValueAtTime(600,t); o.frequency.exponentialRampToValueAtTime(180,t+.12);
     g.gain.setValueAtTime(.07,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.15);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.15);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted); });
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
 
@@ -693,11 +746,11 @@ const sayEl = document.querySelector('.say');
 let lastSay = '';
 function say(t, st){
   let k;
-  if (st.outcome === 1) k = 'You outdrew him — his hat is in the dust.';
-  else if (st.outcome === 2 && st.oT < st.bt) k = 'Jumped the gun — wait for the bell.';
-  else if (st.outcome === 2) k = 'Too slow — you are sitting in the dust.';
-  else if (t >= st.bt) k = 'The bell! Click fast!';
-  else k = 'Wait for the bell… then click fast to outdraw him.';
+  if (st.outcome === 1) k = 'You win. His hat hits the dust.';
+  else if (st.outcome === 2 && st.oT < st.bt) k = 'Too soon. Wait for the bell.';
+  else if (st.outcome === 2) k = 'Too slow this time.';
+  else if (t >= st.bt) k = 'Now!';
+  else k = 'Tap when the bell rings.';
   if (k !== lastSay){ lastSay = k; if(sayEl) sayEl.textContent = k; }
 }
 

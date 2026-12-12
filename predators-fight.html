@@ -46,14 +46,14 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">PREDATOR VISION</div><div class="err"></div></div>
   <div class="meta">
-    <span><b>Small plays</b> — Predators: Jungle Hunt</span>
-    <span class="hints">hover: laser sight · click: plasma strike · F: rifle · V: vision · R: rain</span>
+    <span><b>Small plays</b> — Jungle Hunt</span>
+    <span class="hints">Tap the clearing. Try night vision.</span>
   </div>
   <div class="btns">
-    <button id="bFire">rifle burst (F)</button>
-    <button id="bVision">predator vision (V)</button>
-    <button id="bSound">sound off (S)</button>
-    <button id="bRain">rain (R)</button>
+    <button id="bFire">Burst (F)</button>
+    <button id="bVision">Vision (V)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
+    <button id="bRain">Rain (R)</button>
   </div>
 </div>
 
@@ -735,17 +735,57 @@ function fireRifle(x, z, t){
 }
 
 // --- tiny synth (no assets); created lazily on first user gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.19;
+  const tail = AC.createGain();
+  tail.gain.value = 0.16;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const chirp = Math.max(0, Math.sin(phase*7 + side))**12;
+      const crickets = Math.sin(tau*2760*t + 3*Math.sin(phase*12));
+      const trill = Math.max(0, Math.sin(phase*304));
+      return .038*leaves + .022*wind + .009*chirp*trill*crickets;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='plasma'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sawtooth';
     o.frequency.setValueAtTime(820,t); o.frequency.exponentialRampToValueAtTime(140,t+.28);
     g.gain.setValueAtTime(.15,t); g.gain.exponentialRampToValueAtTime(.001,t+.3);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.32);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.32);
     setTimeout(()=>blip('boom'), 280);
   } else if(kind==='boom'){
     const b=AC.createBuffer(1, AC.sampleRate*.4|0, AC.sampleRate), d=b.getChannelData(0);
@@ -753,24 +793,39 @@ function blip(kind){
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=420;
     const g=AC.createGain(); g.gain.value=.4;
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
   } else if(kind==='shot'){
     const b=AC.createBuffer(1, AC.sampleRate*.06|0, AC.sampleRate), d=b.getChannelData(0);
     for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.5);
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='highpass'; f.frequency.value=1400;
     const g=AC.createGain(); g.gain.value=.22;
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
   } else if(kind==='vision'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
     o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(900,t+.12);
     g.gain.setValueAtTime(.06,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.15);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.15);
   }
 }
-function setMuted(m){ muted = m;
-  document.getElementById('bSound').textContent = muted ? 'sound off (S)' : 'sound on (S)';
-  document.getElementById('bSound').classList.toggle('on', !muted); }
+function setMuted(m){
+  const b = document.getElementById('bSound');
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 
 let rain = 0;                                            // rain toggle (R)
 function setRain(on){ rain = on?1:0;
@@ -779,7 +834,7 @@ function setRain(on){ rain = on?1:0;
 addEventListener('keydown', e => {
   if(e.key==='f' || e.key==='F') fireRifle(laser.active?laser.x:0.3, laser.active?laser.z:0.2, clock());
   if(e.key==='v' || e.key==='V') setVision(visionT < .5);
-  if(e.key==='s' || e.key==='S') setMuted(!muted);
+  if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='r' || e.key==='R') setRain(rain < .5);
 });
 document.getElementById('bFire').addEventListener('click', () => fireRifle(laser.active?laser.x:0.3, laser.active?laser.z:0.2, clock()));

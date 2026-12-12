@@ -34,10 +34,10 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>hover: koi follow · click: toss feed · F: feed · S: sound</span></div>
+  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>Tap the pond to feed the koi.</span></div>
   <div class="btns">
-    <button id="bFeed">toss feed (F)</button>
-    <button id="bSound">sound off (S)</button>
+    <button id="bFeed">Feed koi (F)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
   </div>
 </div>
 
@@ -709,35 +709,97 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   const [x,z] = toPond(e.clientX,e.clientY); feedToss(x,z,clock()); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.22;
+  const tail = AC.createGain();
+  tail.gain.value = 0.22;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const stream = .033*leaves + .037*wind;
+      const bells = chime(t, 8, .3, 659, .019) + chime(t, 8, .86, 988, .013)
+        + chime(t, 8, 2.5, 880, .014) + chime(t, 16, 5.2, 494, .017);
+      return stream + bells;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='toss'){                       // feed tossed: soft pluck + little splash
     const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
     o.frequency.setValueAtTime(640,t); o.frequency.exponentialRampToValueAtTime(240,t+.14);
     g.gain.setValueAtTime(.12,t); g.gain.exponentialRampToValueAtTime(.001,t+.16);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.18);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.18);
     setTimeout(()=>blip('plop'), 260);
   } else if(kind==='plop'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(320,t); o.frequency.exponentialRampToValueAtTime(110,t+.10);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.12);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.14);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.14);
   } else if(kind==='gulp'){                // koi sipping at the surface
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(110,t+.09);
     g.gain.setValueAtTime(.08,t); g.gain.exponentialRampToValueAtTime(.001,t+.11);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.13);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.13);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 addEventListener('keydown', e => {
-  if(e.key==='s' || e.key==='S') setMuted(!muted);
+  if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='f' || e.key==='F') feedToss(mouse.active?mouse.x:.3, mouse.active?mouse.z:.35, clock());
 });
 const bFeed = document.getElementById('bFeed');

@@ -36,8 +36,8 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta"><span><b>Small plays</b> — Neon Rooftop</span>
-  <span>hover: umbrella leans · click: rewire the neon · C: signs · S: sound</span></div>
-  <div class="btns"><button id="bSigns">signs: SYNTH (C)</button><button id="bSound">sound off (S)</button></div>
+  <span>Tap to change the neon.</span></div>
+  <div class="btns"><button id="bSigns">Neon: SYNTH (C)</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -814,32 +814,94 @@ function umbTarget(){
 }
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.17;
+  const tail = AC.createGain();
+  tail.gain.value = 0.24;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const traffic = (.032+.064*swell)*wind;
+      const synth = chime(t, 4, .18, 220, .017) + chime(t, 4, 1.68, 330, .012)
+        + chime(t, 8, 2.18, 494, .014) + chime(t, 8, 6.18, 392, .014);
+      return .014*air + .026*leaves + traffic + synth;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='zap'){                        // rewiring the signs
-    const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
     o.frequency.setValueAtTime(660,t); o.frequency.exponentialRampToValueAtTime(170,t+.13);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.15);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
-    const o2=AC.createOscillator(), g2=AC.createGain(); o2.type='sawtooth';
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
+    const o2=AC.createOscillator(), g2=AC.createGain(); o2.type='sine';
     o2.frequency.setValueAtTime(990,t+.05); o2.frequency.exponentialRampToValueAtTime(240,t+.22);
     g2.gain.setValueAtTime(.0001,t); g2.gain.exponentialRampToValueAtTime(.07,t+.06);
     g2.gain.exponentialRampToValueAtTime(.001,t+.24);
-    o2.connect(g2).connect(AC.destination); o2.start(t+.05); o2.stop(t+.26);
+    o2.connect(g2).connect(effects); o2.start(t+.05); o2.stop(t+.26);
   } else if(kind==='plop'){                // splash under a click
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(420,t); o.frequency.exponentialRampToValueAtTime(90,t+.12);
     g.gain.setValueAtTime(.18,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 
 // --- neon colour schemes (click / C rewires the signs) ----------------------
 function setScheme(i){
@@ -850,10 +912,10 @@ function setScheme(i){
   gl.uniform3f(U('uNeonA'), ...hex2f(S.a));
   gl.uniform3f(U('uNeonB'), ...hex2f(S.b));
   const b = document.getElementById('bSigns');
-  if(b) b.textContent = 'signs: ' + S.name + ' (C)';
+  if(b) b.textContent = 'Neon: ' + S.name + ' (C)';
 }
-function cycleScheme(){ setScheme(scheme+1); }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted);
+function cycleScheme(){ setScheme(scheme+1); blip('zap'); }
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='c' || e.key==='C') cycleScheme(); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
