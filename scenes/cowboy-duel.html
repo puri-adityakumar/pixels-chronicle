@@ -424,6 +424,12 @@ vec3 fxLayer(vec3 p, vec3 c){
 vec4 shadeObj(vec3 p, float m){
   vec3 n = calcN(p);
   vec3 c = matCol(m, p, n);
+  if(m > 16.5 && m < 17.5){
+    vec2 tile = p.xz*vec2(8.,6.);
+    float ridge = smoothstep(.18,.48,abs(fract(tile.x)-.5));
+    c *= .82 + .24*hash(floor(tile)) + .38*ridge;
+    c *= .76 + .24*step(.14,fract(tile.y));
+  }
   float dif = max(dot(n, L), 0.0) * shadow(p + n*0.02, L);
   c *= vec3(0.48,0.42,0.34) + vec3(0.70,0.66,0.58)*dif + 0.16*max(n.y, 0.0);   // warm noon shadow: keeps darks on the brown axis
   if (m > 6.5 && m < 7.5) c = mix(c, vec3(0.95,0.23,0.10), 0.86);               // hero accent: the bandana keeps its red even in the hat-brim shadow (there it dithers into brown and vanishes)

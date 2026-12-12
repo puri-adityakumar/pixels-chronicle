@@ -539,9 +539,14 @@ vec3 shadeSky(vec2 uv, float horY){
     c = mix(c, bcol, bw);
   }
   c += vec3(.05,.06,.06)*exp(-h*7.)*.9;             // light pooling at the horizon line
-  float r1 = .015 + .10*fbm(vec2(uv.x*.85 + 3.7, 2.2));     // far ridge: only peaks peek
+  float crag = fbm(vec2(uv.x*4. + 6.,3.2))-.5;
+  float range = max(.32-abs(uv.x+1.42)*.43,.22-abs(uv.x+.81)*.52);
+  range = max(range,.26-abs(uv.x-1.64)*.41);
+  float r1 = .025 + max(.03,range) + crag*.18;
+  float cap = .175 + .057*sin(uv.x*16.) + crag*.065;
+  if(h < r1 && h > cap) c = mix(vec3(.54,.62,.88),vec3(.91,.95,1.),step(.23,h));
   float r2 = -.015 + .075*fbm(vec2(uv.x*2.1 + 9.1, 7.7));   // near ridge
-  c = mix(c, vec3(.21,.29,.43), smoothstep(.012, 0., h - r1)*.85);
+  c = mix(c, vec3(.15,.19,.38), (1.-smoothstep(.0,.012,h-min(r1,cap)))*.88);
   c = mix(c, vec3(.13,.22,.33), smoothstep(.010, 0., h - r2)*.9);
   vec2 sid = floor(vec2(uv.x*22., (uv.y-horY)*30.));
   float s = hash(sid);
@@ -558,7 +563,7 @@ vec3 shadeSky(vec2 uv, float horY){
     float pk = max(A.r, max(A.g, A.b));
     A *= pk/(pk + max(pk - .62, 0.)*2.2 + 1e-4);
   }
-  c += A * vec3(.96,1.25,1.09) * smoothstep(.005,.10,h);
+  c += A * vec3(.96,1.25,1.09) * smoothstep(r1,r1+.08,h);
   vec2 moon = uv - vec2(1.44,horY+.74);
   c += vec3(.22,.25,.42)*exp(-dot(moon,moon)*12.);
   if(length(moon)<.177 && length(moon-vec2(.074,.054))>.161) c = vec3(.99,.99,1.);

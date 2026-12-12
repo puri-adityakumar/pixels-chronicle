@@ -529,12 +529,12 @@ void main(){
     // steel rim ring, and a sparse dithered halo just outside the disc
     vec2 muv = uv + drift*.25 - vec2(1.62, 1.66);
     float md = length(muv);
-    float moon = smoothstep(.345, .285, md);
+    float moon = 1.-smoothstep(.32,.37,md);
     if(th < moon*.97){
       float midb = smoothstep(.215, .245, md);   // mid ring starts
       float rim  = smoothstep(.290, .320, md);   // rim ring: the crisp edge
-      vec3 mc = vec3(.945,.955,.968);            // core: one step under the page
-      mc = mix(mc, vec3(.70,.77,.87), midb);
+      vec3 mc = vec3(1.,.83,.52);
+      mc = mix(mc, vec3(.96,.58,.23), midb);
       mc = mix(mc, vec3(.50,.58,.71), rim);
       c = mc;
     } else if(md < .50 && th < smoothstep(.50,.36, md)*.28){

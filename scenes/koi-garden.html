@@ -543,6 +543,13 @@ vec4 shadeGround(vec3 p){
   c = mix(c, vec3(.38,.29,.19) + .1*noise(q*7.), (1.-smoothstep(.03,.11,pd))*.8);
   // dry-grass rim at the diorama edge
   c = mix(c, vec3(.62,.58,.38), (1.-smoothstep(0.,.45,R-r))*.4);
+  vec2 patchPos = q*6.;
+  float blossom = hash(floor(patchPos));
+  if(blossom>.9 && pd>.14 && R-r>.28){
+    vec2 petal = abs(fract(patchPos)-.5);
+    float crossShape = min(max(petal.x,petal.y*2.),max(petal.y,petal.x*2.));
+    if(crossShape<.28) c = blossom>.96 ? vec3(1.,.98,.94) : vec3(1.,.63,.77);
+  }
   // petals that landed on the BANK persist here — after the shadow + mud mixes,
   // like the water ones: before them, tree shade and the wet lip quantized every
   // bank landing back to grass (petals blinked out at touchdown)

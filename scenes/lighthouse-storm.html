@@ -531,6 +531,11 @@ vec4 shadeWater(vec3 p, vec3 rd, float t){
   // starting mid-water
   vec2 vW = q - LAMP.xz;
   float dW = length(vW);
+  float forward = dot(vW, -FW.xz);
+  float side = dot(vW,RT.xz) + .22*noise(q*6.+WT*.2) - .11;
+  float shimmer = noise(vec2(side*4.,forward*18.-WT*1.5));
+  float reflection = exp(-side*side*6.) * smoothstep(1.,2.,forward);
+  c += vec3(1.,.56,.15)*reflection*(.12+.78*smoothstep(.48,.75,shimmer));
   float dazW = angW(atan(vW.y, vW.x) - uBeamAng);
   float foot = exp(-dazW*dazW*150.0) * smoothstep(3.0, 1.2, dW) * smoothstep(0.7, 1.2, dW);
   c += BEAMC * foot * 0.60 * (0.55 + 0.65*smoothstep(-0.06, 0.10, h))

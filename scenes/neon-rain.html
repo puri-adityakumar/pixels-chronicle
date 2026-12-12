@@ -554,6 +554,12 @@ vec4 groundShade(vec3 p, vec3 rd){
   float broken = noise(vec2(q.x*3.,q.y*27.-uTime*uMotion*.8));
   vec2 strips = q.x-vec2(SAX.x,SBX.x)+(broken-.5)*.34;
   vec2 gleam = exp(-strips*strips*5.)*(.24+.76*step(.51,broken));
+  vec2 drop = q*vec2(2.2,2.8);
+  float seed = hash(floor(drop));
+  float age = fract(seed*9. + uTime*uMotion*1.35);
+  float ripple = abs(length(fract(drop)-.5)-age*.42);
+  float arc = (1.-smoothstep(.015,.075,ripple))*step(.57,seed)*(1.-age);
+  c += mix(uNeonA,uNeonB,step(.0,q.x))*arc*(.17+.72*pud);
   c += (uNeonA*gleam.x*fA + uNeonB*gleam.y*fB)*(.28+.43*pud);
   c = mix(c, vec3(.58,.66,.80), clamp(ring,0.,1.)*.6);
   c = mix(c, vec3(.50,.58,.72), step(.85, noise(q*16. + uTime*3.2*uMotion))*pud*.4);  // rain stipple

@@ -414,6 +414,9 @@ vec4 shadeWater(vec3 p, vec3 rd){
   // her shadow lying across the water
   float sh = shadow(p+vec3(0.,.02,0.), L);
   c *= .72+.28*sh;
+  float band = noise(vec2(q.x*2.5,q.y*19.+wa*.66));
+  float gold = smoothstep(.65,.84,band)*smoothstep(.2,.8,sh);
+  c = mix(c,vec3(1.,.77,.32),gold*.76);
   return vec4(c, alpha);
 }
 

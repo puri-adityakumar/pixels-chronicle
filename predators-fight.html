@@ -567,6 +567,12 @@ void main(){
     dap *= 1. - smoothstep(.9,1.6,wp.y);           // only under the canopy line
     dap *= 1. - smoothstep(blobR(wp.xz-vec2(.15,.1))-1.2, blobR(wp.xz-vec2(.15,.1))-.2, rd2); // stay inside the clearing
     c = mix(c, vec3(.99,.93,.62), dap*.44);
+    vec2 grove = uv*2.9;
+    float seed = hash(floor(grove));
+    float phase = seed*31. + uTime*uMotion;
+    vec2 mote = fract(grove)-.5-vec2(sin(phase*.7),cos(phase*.5))*.27;
+    float pulse = smoothstep(-.2,.85,sin(phase*1.4))*step(.78,seed);
+    c += vec3(.91,1.,.35)*pulse*exp(-dot(mote,mote)*105.)*(1.-uVision);
     gHeat = max(gHeat, dap*.22);
   }
   {  // ground mist: patchy low fog drifting across the clearing floor; sunlit where shafts cross

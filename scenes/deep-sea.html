@@ -671,6 +671,9 @@ vec3 jellyHalo(vec3 c, vec3 ro, vec3 rd, float tHit){
     float dperp = length(v - rd*tb);
     float g = exp(-dperp*dperp/(s*s*3.2));
     c = mix(c, tint*comp, clamp(g*(.22+.20*pu)*comp, 0., .5));
+    float halo = dperp/s;
+    float rim = 1.-smoothstep(.02,.14,abs(halo-(.86+.16*pu)));
+    c += vec3(.34,.72,.78)*rim*(.24+.46*pu);
     gBio = max(gBio, (.55 + .2*pu) * g * g * 2.6);  // heat hugs the bell (quadratic falloff)
   }
   return c;

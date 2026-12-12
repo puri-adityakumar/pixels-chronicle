@@ -342,7 +342,10 @@ vec4 shadeWater(vec3 p, vec3 rd){
     float wig = .03*sin(uTime*9. + float(i)*2. + d.x*14.);
     float body = length(vec2(d.x, (d.y - wig*step(d.x,0.))*2.6)) - f.w;
     float tail = sdBox(vec3(d.x+f.w*1.15, 0., d.y-wig), vec3(f.w*.25,1.,f.w*.35));
-    c = mix(c, vec3(.13,.28,.34), (1.-smoothstep(-.01,.01,min(body,tail)))*.85);
+    vec3 scales = i == 0 || i == 3 ? vec3(1.,.49,.20) : vec3(.83,.97,1.);
+    scales *= .72 + .28*step(0.,d.y);
+    if(d.x < -.25*f.w || d.x > .55*f.w) scales *= .66;
+    c = mix(c, scales, (1.-smoothstep(-.01,.01,min(body,tail)))*.93);
   }
   // ripples
   float ring = 0.;
