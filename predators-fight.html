@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23141a10'/%3E%3Crect x='1' y='1' width='2' height='2' fill='%234c7a45'/%3E%3Crect x='5' y='3' width='2' height='2' fill='%238fae6b'/%3E%3Crect x='3' y='5' width='2' height='2' fill='%23b98f5e'/%3E%3C/svg%3E" />
-<title>Small plays — Predators: Jungle Hunt (WebGL + Bayer dither)</title>
+<title>Jungle Hunt — Pixel Tale</title>
 <style>
   :root { --bg:#fbfbfa; --ink:#1b1f2a; --muted:#8b8f98; }
   * { box-sizing:border-box; margin:0; }
@@ -41,21 +41,25 @@
     .btns button { padding:9px 16px; }
   }
 </style>
+<link rel="stylesheet" href="assets/site.css">
 </head>
-<body>
-<div class="card">
-  <div class="stage"><canvas id="c"></canvas><div class="hud">PREDATOR VISION</div><div class="err"></div></div>
+<body class="scene">
+<main class="card">
+  <a class="back" href="index.html">← All tales</a>
+  <div class="stage"><canvas id="c" role="img" aria-label="Jungle Hunt pixel diorama"></canvas><div class="hud">NIGHT VISION</div><div class="err" role="alert"></div></div>
   <div class="meta">
-    <span><b>Small plays</b> — Jungle Hunt</span>
+    <span><b>Jungle Hunt</b></span>
     <span class="hints">Tap the clearing. Try night vision.</span>
   </div>
   <div class="btns">
+    <button id="bClearing">Clearing</button>
+
     <button id="bFire">Burst (F)</button>
     <button id="bVision">Vision (V)</button>
     <button id="bSound" aria-pressed="false">Sound off (S)</button>
     <button id="bRain">Rain (R)</button>
   </div>
-</div>
+</main>
 
 <script>
 // ---------------------------------------------------------------------------
@@ -843,6 +847,8 @@ document.getElementById('bSound').addEventListener('click', () => setMuted(!mute
 document.getElementById('bRain').addEventListener('click', () => setRain(rain < .5));
 
 // --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+document.getElementById('bClearing').addEventListener('click', () => { addFx(0,0,clock(),1); blip('plasma'); });
+
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 let last = 0, lastAuto = -1;
 function frame(t){

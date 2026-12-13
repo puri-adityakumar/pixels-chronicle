@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23fbfbfa'/%3E%3Crect x='1' y='1' width='2' height='2' fill='%23303c52'/%3E%3Crect x='5' y='3' width='2' height='2' fill='%233a563c'/%3E%3Crect x='3' y='5' width='2' height='2' fill='%23ab9058'/%3E%3C/svg%3E" />
-<title>Small plays — Rain Duel (WebGL + Bayer dither)</title>
+<title>Rain Duel — Pixel Tale</title>
 <style>
   :root { --bg:#fbfbfa; --ink:#1b1f2a; --muted:#8b8f98; }
   * { box-sizing:border-box; margin:0; }
@@ -39,13 +39,18 @@
     display:none; border-radius:4px; }
   .err.show { display:block; }
 </style>
+<link rel="stylesheet" href="../assets/site.css">
 </head>
-<body>
-<div class="card">
-  <div class="stage"><canvas id="c"></canvas><div class="hud">STILLNESS FOCUS</div><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Rain Duel</span><span>Tap to start the duel.</span></div>
-  <div class="btns"><button id="bStill">Focus (V)</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
-</div>
+<body class="scene">
+<main class="card">
+  <a class="back" href="../index.html">← All tales</a>
+  <div class="stage"><canvas id="c" role="img" aria-label="Rain Duel pixel diorama"></canvas><div class="hud">STILLNESS FOCUS</div><div class="err" role="alert"></div></div>
+  <div class="meta"><span><b>Rain Duel</b></span><span>Tap to start the duel.</span></div>
+  <div class="btns">
+    <button id="bDuel">Duel</button>
+    <button id="bStill">Focus (V)</button><button id="bSound" aria-pressed="false">Sound off (S)</button>
+  </div>
+</main>
 
 <script>
 try{
@@ -838,6 +843,8 @@ const bStill = document.getElementById('bStill');
 if(bStill) bStill.addEventListener('click', () => setFocus(visionT < .5));
 
 // --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+document.getElementById('bDuel').addEventListener('click', () => { startStrike(0,0,clock()); });
+
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 
 // --- the strike: a leaf falls from the canopy, then the duel is decided ----

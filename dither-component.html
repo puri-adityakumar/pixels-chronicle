@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Small plays — Fishing (WebGL + Bayer dither recreation)</title>
+<title>Fish Pond — Pixel Tale</title>
 <style>
   :root { --bg:#fbfbfa; --ink:#1b1f2a; --muted:#8b8f98; }
   * { box-sizing:border-box; margin:0; }
@@ -29,13 +29,19 @@
     display:none; border-radius:4px; }
   .err.show { display:block; }
 </style>
+<link rel="stylesheet" href="assets/site.css">
 </head>
-<body>
-<div class="card">
-  <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Fish Pond</span><span>Tap for ripples. Try the lily pad.</span></div>
-  <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
-</div>
+<body class="scene">
+<main class="card">
+  <a class="back" href="index.html">← All tales</a>
+  <div class="stage"><canvas id="c" role="img" aria-label="Fish Pond pixel diorama"></canvas><div class="err" role="alert"></div></div>
+  <div class="meta"><span><b>Fish Pond</b></span><span>Tap for ripples. Try the lily pad.</span></div>
+  <div class="btns">
+    <button id="bRipple">Ripple</button>
+    <button id="bFrog">Frog</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
+  </div>
+</main>
 
 <script>
 try{
@@ -668,6 +674,9 @@ function stepFish(t, dt){
 }
 
 // --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+document.getElementById('bRipple').addEventListener('click', () => { addRipple(0,0,clock(),1); blip('plop'); });
+document.getElementById('bFrog').addEventListener('click', () => { plopFrog(clock()); });
+
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 let last = 0, lastBob = -10, lastSplash = -1;
 function frame(t){

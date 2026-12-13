@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%2367998a'/%3E%3Crect x='2' y='3' width='3' height='2' fill='%23e08a3c'/%3E%3Crect x='5' y='1' width='2' height='2' fill='%23f2b4c2'/%3E%3C/svg%3E" />
-<title>Small plays — Koi Garden (WebGL + Bayer dither)</title>
+<title>Koi Garden — Pixel Tale</title>
 <style>
   :root { --bg:#fbf6ec; --ink:#2b241d; --muted:#8a8070; }
   * { box-sizing:border-box; margin:0; }
@@ -30,16 +30,18 @@
     display:none; border-radius:4px; }
   .err.show { display:block; }
 </style>
+<link rel="stylesheet" href="../assets/site.css">
 </head>
-<body>
-<div class="card">
-  <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>Tap the pond to feed the koi.</span></div>
+<body class="scene">
+<main class="card">
+  <a class="back" href="../index.html">← All tales</a>
+  <div class="stage"><canvas id="c" role="img" aria-label="Koi Garden pixel diorama"></canvas><div class="err" role="alert"></div></div>
+  <div class="meta"><span><b>Koi Garden</b></span><span>Tap the pond to feed the koi.</span></div>
   <div class="btns">
     <button id="bFeed">Feed koi (F)</button>
     <button id="bSound" aria-pressed="false">Sound off (S)</button>
   </div>
-</div>
+</main>
 
 <script>
 try{

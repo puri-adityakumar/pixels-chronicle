@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23d9b878'/%3E%3Crect x='1' y='4' width='6' height='1' fill='%23452c16'/%3E%3Crect x='3' y='2' width='2' height='2' fill='%23452c16'/%3E%3Crect x='6' y='1' width='1' height='1' fill='%23f8f0d8'/%3E%3C/svg%3E" />
-<title>Small plays — High Noon Duel (WebGL + Bayer dither)</title>
+<title>High Noon Duel — Pixel Tale</title>
 <style>
   :root { --bg:#fbfbfa; --ink:#26180e; --muted:#9a8a72; }
   * { box-sizing:border-box; margin:0; }
@@ -31,21 +31,26 @@
     display:none; border-radius:4px; }
   .err.show { display:block; }
 </style>
+<link rel="stylesheet" href="../assets/site.css">
 </head>
-<body>
-<div class="card">
-  <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
+<body class="scene">
+<main class="card">
+  <a class="back" href="../index.html">← All tales</a>
+  <div class="stage"><canvas id="c" role="img" aria-label="High Noon Duel pixel diorama"></canvas><div class="err" role="alert"></div></div>
   <div class="meta">
-    <span><b>Small plays</b> — High Noon Duel</span>
-    <span class="say">Tap when the bell rings.</span>
+    <span><b>High Noon Duel</b></span>
+    <span class="say" role="status">Tap when the bell rings.</span>
   </div>
-  <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
-</div>
+  <div class="btns">
+    <button id="bDraw">Draw</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
+  </div>
+</main>
 
 <script>
 try{
 // ---------------------------------------------------------------------------
-// Same engine as the other small plays: one fragment shader does everything —
+// Same engine as the other dioramas: one fragment shader does everything —
 // per-"big pixel" orthographic raymarch of an SDF noon desert street (two
 // gunslingers twenty paces apart, a mission church, buttes, cacti, telegraph
 // poles) over an analytic sand plane, short noon shadows, then palette
@@ -755,6 +760,8 @@ function say(t, st){
 }
 
 // --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+document.getElementById('bDraw').addEventListener('click', () => { tryDraw(clock()); });
+
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 let lastT = -1;
 function frame(t){

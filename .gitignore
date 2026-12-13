@@ -3,3 +3,6 @@
 *.zip
 .DS_Store
 node_modules/
+dist/
+frames/
+test-results/

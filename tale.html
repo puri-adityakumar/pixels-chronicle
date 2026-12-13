@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pixel Tale — Classics</title>
+  <link rel="icon" href="assets/book.svg">
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/tale.css">
+  <script defer src="assets/classics.js"></script>
+  <script defer src="assets/tale.js"></script>
+</head>
+<body>
+  <header>
+    <nav class="wrap" aria-label="Tale">
+      <a class="brand" href="index.html"><img src="assets/book.svg" width="36" height="32" alt="">Pixel Tale</a>
+      <a href="index.html">← All tales</a>
+      <button id="sound" aria-pressed="false">Sound off (S)</button>
+    </nav>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to play this tale.</noscript>
+    <div class="stage">
+      <img id="opening" alt="">
+      <img id="ending" alt="" aria-hidden="true">
+      <div class="glints" aria-hidden="true"></div>
+    </div>
+    <section>
+      <div class="eyebrow"></div>
+      <h1></h1>
+      <p id="narration" aria-live="polite"></p>
+      <div class="actions"></div>
+    </section>
+  </main>
+</body>
+</html>

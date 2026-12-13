@@ -1,0 +1,15 @@
+{
+  "name": "pixel-tale",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Classic moments retold in interactive pixel art.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "npm run build && node --test tools/site.test.mjs",
+    "render": "node scenes/tools/harness.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

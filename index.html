@@ -1,127 +1,99 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="description" content="Small plays — ten single-file WebGL dioramas: big-pixel raymarch, 16 colours, 8×8 Bayer dither." />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23fbf6ec'/%3E%3Crect x='1' y='1' width='2' height='2' fill='%232b241d'/%3E%3Crect x='5' y='1' width='2' height='2' fill='%23e08a3c'/%3E%3Crect x='3' y='5' width='2' height='2' fill='%2367998a'/%3E%3C/svg%3E" />
-<title>Small plays — dither dioramas</title>
-<style>
-  :root { --bg:#fbf6ec; --ink:#2b241d; --muted:#8a8070; }
-  * { box-sizing:border-box; margin:0; }
-  body {
-    background:var(--bg); color:var(--ink);
-    font:15px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    padding:48px 24px 72px;
-  }
-  .wrap { max-width:1080px; margin:0 auto; }
-  header { margin-bottom:40px; }
-  h1 { font-size:22px; font-weight:500; letter-spacing:.14em; }
-  h1 .blink { animation:bl 1.2s steps(2) infinite; }
-  @keyframes bl { 50% { opacity:0; } }
-  @media (prefers-reduced-motion: reduce) { h1 .blink { animation:none; } }
-  header p { color:var(--muted); margin-top:8px; max-width:64ch; }
-  .grid {
-    display:grid; gap:22px;
-    grid-template-columns:repeat(auto-fill, minmax(300px, 1fr));
-  }
-  a.card { text-decoration:none; color:inherit; display:block; }
-  .shot {
-    position:relative; overflow:hidden; border:1px solid color-mix(in srgb, var(--ink) 22%, transparent);
-    background:var(--bg);
-  }
-  .shot img { display:block; width:100%; aspect-ratio:760/600; object-fit:cover; image-rendering:pixelated; }
-  .shot::after {           /* Bayer hover: a coarse checker that steps in on hover */
-    content:""; position:absolute; inset:0; opacity:0; transition:opacity .12s steps(2);
-    background:repeating-conic-gradient(rgba(43,36,29,.14) 0% 25%, transparent 0% 50%) 0 0/4px 4px;
-  }
-  a.card:hover .shot::after, a.card:focus-visible .shot::after { opacity:1; }
-  .cap { padding:10px 2px 0; }
-  .cap b { font-weight:500; display:flex; justify-content:space-between; gap:12px; }
-  .cap b i { font-style:normal; color:var(--muted); }
-  .cap span { color:var(--muted); font-size:13px; }
-  footer { margin-top:52px; color:var(--muted); font-size:13px; }
-  footer code { color:var(--ink); }
-  .stats { margin-top:52px; border-top:1px solid color-mix(in srgb, var(--ink) 18%, transparent); padding-top:26px; }
-  .stats h2 { font-size:12px; font-weight:500; letter-spacing:.16em; color:var(--muted); margin-bottom:16px; }
-  .stats dl { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:12px 32px; margin:0; }
-  .stats dt { color:var(--muted); font-size:12px; letter-spacing:.06em; }
-  .stats dd { margin:2px 0 0; font-size:13px; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101015">
+  <meta name="description" content="Play through classic moments in pixel art, from Arthur’s sword to Hokusai’s Great Wave. A collection of interactive stories and WebGL dioramas.">
+  <title>Pixel Tale — Interactive pixel art stories</title>
+  <link rel="icon" href="assets/book.svg">
+  <link rel="preload" href="assets/art/sword.webp" as="image">
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/classics.js"></script>
+  <script defer src="assets/gallery.js"></script>
 </head>
 <body>
-<div class="wrap">
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="bookmark" viewBox="0 0 24 24">
+      <path d="M5 21V4q0-1 1-1h12q1 0 1 1v17l-7-5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="chevron" viewBox="0 0 16 16">
+      <path fill="currentColor" d="M5 2h2v2H5zm2 2h2v2H7zm2 2h2v4H9zm-2 4h2v2H7zm-2 2h2v2H5z"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 14 16">
+      <path fill="currentColor" d="M1 0h2v2h3v2h3v2h3v4H9v2H6v2H3v2H1z"/>
+    </symbol>
+  </svg>
   <header>
-    <h1>SMALL PLAYS<span class="blink">_</span></h1>
-    <p>Pick a scene. Tap to play. Toggle sound with S.</p>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="./"><img src="assets/book.svg" width="36" height="32" alt="">Pixel Tale</a>
+      <a class="tab" href="#explore" id="exploreLink">Explore</a>
+      <a class="tab" href="#saved" id="savedLink"><svg aria-hidden="true"><use href="#bookmark"/></svg>Saved</a>
+      <button id="about">About</button>
+      <a class="github" aria-label="Pixel Tale on GitHub" href="https://github.com/puri-adityakumar/small-plays">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .7A11.65 11.65 0 0 0 8.3 23.4c.58.1.8-.25.8-.56v-2.17c-3.25.7-3.93-1.38-3.93-1.38-.53-1.35-1.3-1.71-1.3-1.71-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.26 3.39.96.1-.75.4-1.26.74-1.55-2.6-.3-5.33-1.3-5.33-5.77 0-1.28.46-2.32 1.2-3.14-.12-.3-.52-1.49.12-3.1 0 0 .98-.32 3.21 1.19a11 11 0 0 1 5.84 0c2.23-1.51 3.21-1.19 3.21-1.19.64 1.61.24 2.8.12 3.1.75.82 1.2 1.86 1.2 3.14 0 4.48-2.74 5.47-5.34 5.76.42.36.8 1.07.8 2.16v3.21c0 .31.22.67.81.56A11.65 11.65 0 0 0 12 .7Z"/></svg>
+        <span>GitHub</span>
+      </a>
+    </nav>
   </header>
-
-  <div class="grid">
-    <a class="card" href="/predators-fight.html">
-      <div class="shot"><img src="/scenes/previews/predators/08_final.png" alt="" /></div>
-      <div class="cap"><b>Jungle Hunt <i>dusk</i></b>
-      <span>Fireflies give away a hidden visitor.</span></div>
-    </a>
-    <a class="card" href="/dither-component.html">
-      <div class="shot"><img src="/scenes/previews/fishing/06_final.png" alt="" /></div>
-      <div class="cap"><b>Fish Pond <i>still water</i></b>
-      <span>A frog waits beside the dock.</span></div>
-    </a>
-    <a class="card" href="/scenes/cowboy-duel.html">
-      <div class="shot"><img src="/scenes/previews/cowboy-duel/06_final.png" alt="" /></div>
-      <div class="cap"><b>High Noon Duel <i>desert</i></b>
-      <span>Two shadows. One bell.</span></div>
-    </a>
-    <a class="card" href="/scenes/samurai-rain.html">
-      <div class="shot"><img src="/scenes/previews/samurai-rain/07_final.png" alt="" /></div>
-      <div class="cap"><b>Rain Duel <i>bamboo</i></b>
-      <span>Two figures wait in the rain.</span></div>
-    </a>
-    <a class="card" href="/scenes/lighthouse-storm.html">
-      <div class="shot"><img src="/scenes/previews/lighthouse-storm/06_final.png" alt="" /></div>
-      <div class="cap"><b>Lighthouse <i>storm</i></b>
-      <span>A lone boat signals through the fog.</span></div>
-    </a>
-    <a class="card" href="/scenes/neon-rain.html">
-      <div class="shot"><img src="/scenes/previews/neon-rain/06_final.png" alt="" /></div>
-      <div class="cap"><b>Neon Rooftop <i>city</i></b>
-      <span>The signs change. The rain keeps falling.</span></div>
-    </a>
-    <a class="card" href="/scenes/koi-garden.html">
-      <div class="shot"><img src="/scenes/previews/koi-garden/06_final.png" alt="" /></div>
-      <div class="cap"><b>Koi Garden <i>spring</i></b>
-      <span>Koi gather under the cherry tree.</span></div>
-    </a>
-    <a class="card" href="/scenes/deep-sea.html">
-      <div class="shot"><img src="/scenes/previews/deep-sea/07_final.png" alt="" /></div>
-      <div class="cap"><b>The Wreck <i>abyss</i></b>
-      <span>Jellyfish drift past a sunken ship.</span></div>
-    </a>
-    <a class="card" href="/scenes/bronto-swamp.html">
-      <div class="shot"><img src="/scenes/previews/bronto-swamp/06_final.png" alt="" /></div>
-      <div class="cap"><b>Old Bones <i>dawn</i></b>
-      <span>A giant wakes the birds at dawn.</span></div>
-    </a>
-    <a class="card" href="/scenes/arctic-sled.html">
-      <div class="shot"><img src="/scenes/previews/arctic-sled/06_final.png" alt="" /></div>
-      <div class="cap"><b>Blue Hour Run <i>aurora</i></b>
-      <span>Sled dogs race under the northern lights.</span></div>
-    </a>
-  </div>
-
-  <section class="stats">
-    <h2>BUILD STATS</h2>
-    <dl>
-      <div><dt>WALL TIME</dt><dd>13h 40m — 8h 55m + 3h 58m of agent work, ~45m of finishing touches</dd></div>
-      <div><dt>TOKENS METERED</dt><dd>394,457,459 (~220M GLM-5.3-Flash · ~174M GLM-5.3, max reasoning)</dd></div>
-      <div><dt>SUBAGENTS</dt><dd>55 across 171 steps · 0 failures</dd></div>
-      <div><dt>REFINEMENT PASSES</dt><dd>220 · each checked with a render</dd></div>
-      <div><dt>QA</dt><dd>87 frames checked · all 10 scenes passed</dd></div>
-      <div><dt>SHIPS AS</dt><dd>11 standalone pages · no dependencies</dd></div>
-    </dl>
-  </section>
-
-  <footer>made by <a href="https://x.com/adityawaslost" style="color:var(--ink)">@adityawaslost</a></footer>
-</div>
+  <main class="wrap">
+    <noscript>Enable JavaScript to browse and play these tales.</noscript>
+    <section class="hero" aria-label="Featured tales" aria-roledescription="carousel">
+      <img id="artwork" src="assets/art/sword.webp" fetchpriority="high" alt="">
+      <div class="glints" aria-hidden="true"></div>
+      <div class="feature">
+        <div class="eyebrow"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M7 0h2v3h2v2h5v4h-3v2h-2v2h2v3H9v-2H7v2H3v-3h2v-2H3V9H0V5h5V3h2z"/></svg>Featured tale</div>
+        <div aria-live="polite" aria-atomic="true">
+          <h1></h1>
+          <p id="premise"></p>
+        </div>
+        <div class="actions">
+          <a class="primary" id="playLink"><svg aria-hidden="true"><use href="#play"/></svg>Play tale</a>
+          <button class="save" id="saveFeature"><svg aria-hidden="true"><use href="#bookmark"/></svg></button>
+        </div>
+      </div>
+      <div class="pagination"></div>
+      <div class="arrows">
+        <button id="previous" aria-label="Previous featured tale"><svg aria-hidden="true"><use href="#chevron"/></svg></button>
+        <button id="next" aria-label="Next featured tale"><svg aria-hidden="true"><use href="#chevron"/></svg></button>
+      </div>
+    </section>
+    <section class="shelf" aria-labelledby="collection">
+      <div class="toolbar">
+        <h2 id="collection"></h2>
+        <div class="filters" role="group" aria-label="Filter by genre"></div>
+      </div>
+      <div class="grid"></div>
+      <div class="empty" hidden>
+        <h3>Your shelf is empty</h3>
+        <p>Use the bookmark on a tale to save it here.</p>
+        <a href="#explore" class="primary">Explore tales</a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>Pixel Tale &nbsp;·&nbsp; Made by <a href="https://x.com/adityawaslost">@adityawaslost</a></span>
+    <button id="top">Back to top ↑</button>
+  </footer>
+  <dialog aria-labelledby="aboutTitle">
+    <form method="dialog"><button aria-label="Close">×</button></form>
+    <img src="assets/book.svg" width="48" alt="">
+    <h2 id="aboutTitle">About Pixel Tale</h2>
+    <p>What if you could step inside a familiar story for a minute?</p>
+    <p>Follow the White Rabbit, row into Hokusai’s wave, or try your luck with Arthur’s sword. Each classic unfolds one choice at a time. The rest of the collection is made of little 3D worlds you can play with.</p>
+    <p>Sound starts off. Bookmarks stay in this browser. No account needed.</p>
+    <a href="CONTRIBUTING.md">Contribute a tale →</a>
+  </dialog>
+  <div role="status" id="notice"></div>
+  <template id="card">
+    <article>
+      <a>
+        <div class="cover"><img alt=""><svg aria-hidden="true"><use href="#play"/></svg></div>
+        <h3></h3>
+        <p></p>
+      </a>
+      <button class="save"><svg aria-hidden="true"><use href="#bookmark"/></svg></button>
+    </article>
+  </template>
 </body>
 </html>
