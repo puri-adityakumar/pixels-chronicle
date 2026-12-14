@@ -1,0 +1,1090 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%2305070e'/%3E%3Crect x='1' y='5' width='2' height='2' fill='%23c9a05e'/%3E%3Crect x='4' y='2' width='2' height='2' fill='%234fa8c8'/%3E%3C/svg%3E" />
+<title>Pixel Chronicles — The Wreck</title>
+<style>
+  :root { --bg:#05070e; --ink:#b8c4d4; --muted:#5a6a80; }
+  * { box-sizing:border-box; margin:0; }
+  html,body { height:100%; background:var(--bg); color:var(--ink);
+    font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  body { display:grid; place-items:center; transition:background .3s; }
+  body.vision { background:#01040a; }
+  body.vision .meta { color:#39543f; }
+  body.vision .meta b { color:#b8ecb8; }
+  body.vision .btns button { color:#b8ecb8; border-color:#39543f; }
+  body.vision .btns button.on { background:#b8ecb8; color:#01040a; }
+  .card { width:min(92vw,760px); }
+  .stage { position:relative; width:100%; aspect-ratio: 760 / 600; cursor:crosshair; }
+  canvas { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  .hud { position:absolute; top:10px; left:12px; color:#b8ecb8; font-size:11px;
+    letter-spacing:3px; opacity:0; transition:opacity .3s; pointer-events:none; }
+  body.vision .hud { opacity:.9; }
+  body.vision .stage { box-shadow: inset 0 0 0 1px #1d3a2a; }
+  .err { position:absolute; left:12px; right:12px; bottom:12px; background:#0c1420;
+    color:#ffb4a0; border:1px solid #7a4030; padding:10px 14px; font-size:12px;
+    display:none; border-radius:4px; }
+  .err.show { display:block; }
+  .meta { display:flex; justify-content:space-between; gap:12px; padding:10px 2px 0; color:var(--muted); }
+  .meta b { color:var(--ink); font-weight:600; }
+  .btns { display:flex; gap:8px; justify-content:flex-end; padding:8px 2px 0; }
+  .btns button { font:inherit; background:none; border:1px solid #2a3850;
+    color:var(--ink); padding:3px 10px; cursor:pointer; border-radius:3px; }
+  .btns button.on { background:var(--ink); color:var(--bg); }
+  @media (max-width: 560px){
+    .meta { flex-direction:column; gap:2px; }
+    .btns { justify-content:center; flex-wrap:wrap; }
+    .btns button { padding:9px 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="stage"><canvas id="c"></canvas><div class="hud">BIOLUM VISION</div><div class="err"></div></div>
+  <div class="meta">
+    <span><b>Pixel Chronicles</b> — The Wreck</span>
+    <span class="hints">Tap to dim the lamp. Watch the jellyfish reply.</span>
+  </div>
+  <div class="btns">
+    <button id="bVision">Glow (V)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
+  </div>
+</div>
+
+<script>
+try{
+// ---------------------------------------------------------------------------
+// Same engine as the other Pixel Chronicles examples: one fragment shader does everything —
+// per-"big pixel" orthographic raymarch of a deep-sea diorama (a listed ship
+// hull broken at the stern, a helmeted diver hovering mid-water, three
+// jellyfish, an anglerfish, an anchor) over an analytic seafloor, lit almost
+// entirely by the diver's helmet lamp (spotlight falloff + visible volumetric
+// beam), then palette quantization with 8x8 ordered (Bayer) dithering and a
+// dithered-alpha blob edge dissolving into the near-black page.
+//
+// Interactions: hover steers the lamp aim (JS mirrors the camera math to
+// project the cursor onto the seafloor); click makes the lamp sputter and
+// recover (the anglerfish darts for the wreck while it's dark); V switches to
+// a bioluminescence second palette — everything faintly alive, thermal-style.
+// ---------------------------------------------------------------------------
+const FRAG = `
+precision highp float;
+uniform vec2  uRes;
+uniform float uTime, uPx, uScale, uVision, uMotion, uSput;
+uniform vec4  uHover;    // eased lamp aim target x, z, active, spare
+uniform vec3  uPal[16];
+uniform vec3  uPalV[16];
+
+const vec3 TARGET = vec3(-0.35, 0.78, 0.0);
+
+float gBio;   // bioluminescent heat for vision mode
+
+float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+
+float bayer2(vec2 a){ a=floor(a); return fract(a.x*.5 + a.y*a.y*.75); }
+float bayer4(vec2 a){ return bayer2(.5*a)*.25 + bayer2(a); }
+float bayer8(vec2 a){ return bayer4(.5*a)*.25 + bayer2(a); }
+
+float sdBox(vec3 p, vec3 b){ vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.); }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); return length(pa-ba*h)-r; }
+float sdEll(vec3 p, vec3 r){ float k0=length(p/r), k1=length(p/(r*r)); return k0*(k0-1.)/k1; }
+float sdTorusYZ(vec3 p, float R, float r){ vec2 q=vec2(length(p.yz)-R, p.x); return length(q)-r; }
+float sdTorusXY(vec3 p, vec2 c, float R, float r){ vec2 q=vec2(length(p.xy-c)-R, p.z); return length(q)-r; }
+vec2 opU(vec2 a, vec2 b){ return a.x<b.x ? a : b; }
+
+// --- choreography -----------------------------------------------------------
+// lamp sputter: near-dead ~0.18s, hard 24Hz dropouts for ~1s, recovers by 2.3s,
+// then a brief relight surge — old lamps gasp back to life brighter than nominal
+float sputterAmt(){
+  float age = uTime - uSput;
+  if(uMotion < .5) return age >= 0. && age < 2.6 ? .55 : 1.;
+  if(age < 0.) return 1.;
+  if(age > 2.6) return 1. + .20*smoothstep(2.6, 2.64, age)*exp(-(age-2.6)*4.0);
+  if(age < .18) return .05 + .05*step(.5, hash(vec2(floor(uTime*38.),9.)));
+  float fl = step(.42, hash(vec2(floor(uTime*24.),3.7)));
+  return mix(.22 + .58*fl, 1., smoothstep(1.0, 2.3, age));
+}
+float sputActive(){ float age=uTime-uSput; return (age>0. && age<2.6) ? 1. : 0.; }
+
+vec3 diverPos(float t){
+  return vec3(0.95 + uMotion*.07*sin(t*.11), 1.02 + uMotion*.22*sin(t*.13+1.), 0.42 + uMotion*.06*sin(t*.07));
+}
+float divePitch(float t){ return .22 + uMotion*.05*sin(t*.5); }   // head-down drift
+vec3 lampPos(){
+  float t = uTime;
+  vec3 D = diverPos(t);
+  float pr = divePitch(t);
+  float cp = cos(pr), sp = sin(pr);
+  vec3 l = vec3(-.215,.115,0.);                            // lamp on the helmet
+  return D + vec3(cp*l.x - sp*l.y, sp*l.x + cp*l.y, l.z);
+}
+vec3 mouthPos(){
+  float t = uTime;
+  vec3 D = diverPos(t);
+  float pr = divePitch(t);
+  float cp = cos(pr), sp = sin(pr);
+  vec3 l = vec3(-.27,-.03,0.);
+  return D + vec3(cp*l.x - sp*l.y, sp*l.x + cp*l.y, l.z);
+}
+vec3 lampDir(){
+  vec3 d = vec3(uHover.x, 0., uHover.y) - lampPos();
+  return d / max(length(d), 1e-4);
+}
+float lampConeAt(vec3 p){
+  vec3 d = p - lampPos();
+  float ds = max(length(d), 1e-3);
+  float spot = smoothstep(.55,.86, dot(d/ds, lampDir()));
+  return spot/(1. + 3.2*ds*ds);
+}
+
+vec3 angPos(){                                             // perches at the wreck's broken edge
+  float t = uTime;
+  vec3 base = vec3(-.45, .55, .05);
+  base += uMotion*vec3(.04*sin(t*.37), .03*sin(t*.53+1.), .03*cos(t*.31));
+  float age = uTime - uSput;
+  float dart = (age>0. && age<1.8) ? smoothstep(0.,.35,age)*(1.-smoothstep(1.1,1.8,age)) : 0.;
+  return base + vec3(-.30,-.14,-.15)*dart;                 // darts for the deck break when the lamp dies
+}
+float lureGlow(){                                          // illicium blink; quickens in the dark
+  float cyc = mix(4.6, 1.9, sputActive());
+  float p = fract(uTime/cyc);
+  return smoothstep(.04,.12,p)*(1.-smoothstep(.58,.72,p))*(.8+.2*uMotion*sin(uTime*7.3));
+}
+
+vec3 jellyPos(float k){
+  vec3 b = k<.5 ? vec3(0.18,1.66,-0.50) : (k<1.5 ? vec3(2.18,1.10,0.05) : vec3(-1.30,1.72,0.55));
+  float t = uTime;
+  b.x += uMotion*.22*sin(t*.14 + k*2.1);
+  b.y += uMotion*.07*sin(t*.43 + k*1.7);
+  b.z += uMotion*.18*cos(t*.11 + k*1.3);
+  return b;
+}
+float jellyPulse(float k){
+  float pu = fract(uTime/3.1 + k*.37);
+  return uMotion*smoothstep(0.,.18,pu)*(1.-smoothstep(.18,.38,pu));
+}
+float jellyScale(float k){ return k<.5 ? .34 : (k<1.5 ? .27 : .21); }
+float jellyTilt(float k){ return k<.5 ? -.50 : (k<1.5 ? .15 : .62); }   // each drifts at its own list
+float jellyTent(float k){ return k<.5 ? 1.28 : (k<1.5 ? .74 : 1.02); }  // tentacle length per animal
+vec3  jellyTint(float k){                                              // same cyan family, three casts
+  return k<.5 ? vec3(.30,.76,.88) : (k<1.5 ? vec3(.37,.68,.78) : vec3(.24,.70,.96));
+}
+
+// --- wreck (materials: 2 shell, 3 sides, 4 deck, 5 ribs/keel, 6 spars) ------
+vec2 wreck(vec3 p){
+  if(p.x<-3.4 || p.x>0.4 || p.z<-2.0 || p.z>1.2 || p.y>2.0){
+    float dx = max(max(-3.4-p.x, p.x-0.4), 0.);
+    float dz = max(max(-2.0-p.z, p.z-1.2), 0.);
+    float dy = max(p.y-2.0, 0.);
+    return vec2(length(vec3(dx,dy,dz)) + .4, 0.); // bbox dist + margin: no false hit on the box itself
+  }
+  vec3 q = p - vec3(-1.55, 0.0, -0.55);
+  float roll = .14;                                        // the ship lists
+  float cr = cos(roll), sr = sin(roll);
+  q.yz = mat2(cr, sr, -sr, cr) * q.yz;
+  // torn stern edge: planks and deck end ragged at different lengths
+  float brk = .50 + .22*noise(vec2(q.y*6.5, q.z*6.5)) - q.x;   // >0 = still attached
+  vec2 r = vec2(1e5,0.);
+  r = opU(r, vec2(max(sdBox(q - vec3(-.33,.17,0.), vec3(.88,.17,.36))-.02, -brk), 2.));   // hull shell
+  r = opU(r, vec2(sdBox(q - vec3(-.25,.02,0.), vec3(1.02,.05,.045)), 5.));     // keel backbone
+  vec3 qs = q; qs.z = abs(qs.z)-.345;
+  r = opU(r, vec2(max(sdBox(qs - vec3(-.33,.30,0.), vec3(.86,.15,.05))-.015, -brk), 3.)); // side walls
+  r = opU(r, vec2(max(sdBox(qs - vec3(-.35,.475,0.), vec3(.70,.045,.05))-.012, -brk), 3.));// bulwark
+  r = opU(r, vec2(max(sdBox(q - vec3(-.30,.415,0.), vec3(.74,.035,.30))-.008, -brk), 4.)); // deck
+  for(int i=0;i<5;i++){                                                        // railing posts
+    float x = -.85 + float(i)*.32;
+    r = opU(r, vec2(sdBox(q - vec3(x,.52,.345), vec3(.014,.07,.014)), 3.));
+  }
+  r = opU(r, vec2(sdCap(q, vec3(-1.0,.10,0.), vec3(-1.18,.92,0.), .05), 3.));  // bow stem
+  r = opU(r, vec2(sdCap(q, vec3(-1.18,.92,0.), vec3(-1.52,1.10,-.12), .026), 6.)); // bowsprit
+  r = opU(r, vec2(sdCap(q, vec3(1.0,.05,0.), vec3(1.06,.62,0.), .04), 5.));    // stern post
+  for(int i=0;i<4;i++){                                                        // exposed ribs
+    float fi = float(i);
+    float R = .40 - .055*fi;
+    vec3 q2 = q - vec3(.74 + .145*fi, 0., 0.);
+    float rib = max(sdTorusYZ(q2, R, .040), -q2.y);
+    rib = max(rib, q2.y - R*(.80 + .10*noise(vec2(fi*7.3, 4.2))));             // broken heights
+    r = opU(r, vec2(rib, 5.));
+  }
+  r = opU(r, vec2(sdCap(q, vec3(-.85,.42,.05), vec3(-.35,1.52,.28), .042), 6.)); // snapped mast
+  r = opU(r, vec2(sdCap(q, vec3(-.62,1.18,.20), vec3(-.30,1.30,-.28), .022), 6.)); // yard
+  r = opU(r, vec2(sdCap(q, vec3(-.42,1.42,.26), vec3(-.95,.50,.34), .008), 6.));   // ropes
+  r = opU(r, vec2(sdCap(q, vec3(-.44,1.44,.24), vec3(.15,.50,.33), .008), 6.));
+  return r;
+}
+
+// --- diver (materials: 9 suit, 10 tank, 11 brass, 15 lamp lens) -------------
+vec2 diver(vec3 p){
+  vec3 D = diverPos(uTime);
+  vec3 q = p - D;
+  float pr = divePitch(uTime);
+  float cp = cos(pr), sp = sin(pr);
+  q.xy = mat2(cp, -sp, sp, cp) * q.xy;      // world -> diver local
+  float kick = uMotion * .03*sin(uTime*2.4);
+  vec2 r = vec2(1e5,0.);
+  r = opU(r, vec2(length(q - vec3(-.16,.01,0.)) - .105, 11.));                     // brass helmet
+  r = opU(r, vec2(sdBox(q - vec3(-.245,.005,0.), vec3(.028,.052,.05)), 9.));       // faceplate
+  r = opU(r, vec2(sdTorusYZ(q - vec3(-.075,0.,0.), .078, .018), 11.));             // brass neck corselet
+  r = opU(r, vec2(sdCap(q, vec3(-.14,.118,0.), vec3(-.185,.118,0.), .045), 11.));  // lamp body
+  r = opU(r, vec2(length(q - vec3(-.205,.118,0.)) - .034, 15.));                   // lamp lens
+  r = opU(r, vec2(sdCap(q, vec3(-.02,0.,0.), vec3(.26,-.01,0.), .082), 9.));       // torso
+  r = opU(r, vec2(sdCap(q, vec3(0.,.105,0.), vec3(.24,.105,0.), .048), 10.));      // tank
+  r = opU(r, vec2(sdCap(q, vec3(-.06,-.01,.085), vec3(-.22,-.10,.04), .028), 9.)); // arm R
+  r = opU(r, vec2(sdCap(q, vec3(-.06,-.01,-.085), vec3(-.20,-.09,-.05), .028), 9.));
+  r = opU(r, vec2(sdCap(q, vec3(.28,.005,.05), vec3(.46, kick, .055), .033), 9.)); // legs
+  r = opU(r, vec2(sdCap(q, vec3(.28,.005,-.05), vec3(.46, -kick, -.055), .033), 9.));
+  r = opU(r, vec2(sdBox(q - vec3(.55, kick*.7, .058), vec3(.085,.012,.036)), 17.)); // fins (pale rubber)
+  r = opU(r, vec2(sdBox(q - vec3(.55, -kick*.7, -.058), vec3(.085,.012,.036)), 17.));
+  r = opU(r, vec2(sdCap(q, vec3(-.08,.10,.04), vec3(-.01,.115,.045), .013), 9.));  // hose
+  return r;
+}
+
+// --- jellyfish (materials: 12 bell, 13 core) --------------------------------
+vec2 jelly(vec3 p, float k){
+  vec3 jp = jellyPos(k);
+  vec3 q = p - jp;
+  float s = jellyScale(k);
+  float pu = jellyPulse(k);
+  float br2 = (1.7*s)*(1.7*s);
+  float dq = dot(q,q);
+  if(dq > br2) return vec2(sqrt(dq) - .85*s, 0.);   // tight-bound distance: rays decelerate, never false-hit
+  float tl2 = jellyTilt(k);                          // individual list before sculpting
+  float ct = cos(tl2), st = sin(tl2);
+  q.xy = mat2(ct, -st, st, ct) * q.xy;
+  float tf = jellyTent(k);
+  vec3 qb = q;
+  qb.xz /= (1. - .13*pu);                                  // bell contraction
+  qb.y  /= (1. + .08*pu);
+  float bell = max(sdEll(qb, vec3(s, s*.62, s)), -qb.y - .008*s);
+  float core = sdEll(q - vec3(0., -.09*s, 0.), vec3(s*.55, s*.36, s*.55));  // fills the bell opening
+  vec2 r = vec2(bell, 12.);
+  r = opU(r, vec2(core, 13.));
+  float sw1 = uMotion*.05*s*sin(uTime*1.3 + k*2.7);
+  for(int i=0;i<4;i++){                                    // marginal tentacles (own material: bright strands)
+    float fi = float(i);
+    float a = fi*1.57 + k*1.1;
+    vec2 rad = vec2(cos(a), sin(a))*.55*s;
+    float swy = uMotion*sin(uTime*1.1 + fi*1.9 + k)*.09*s;
+    vec3 top = vec3(rad.x, -.02*s, rad.y);
+    vec3 mid = vec3(rad.x*1.2 + sw1, -.30*s*tf, rad.y*1.2 + swy);
+    vec3 end = vec3(rad.x*1.1 + sw1*1.8 + swy*.6, -.62*s*tf, rad.y*1.1 + sw1);
+    r = opU(r, vec2(sdCap(q, top, mid, .011), 18.));
+    r = opU(r, vec2(sdCap(q, mid, end, .008), 18.));
+  }
+  r = opU(r, vec2(sdCap(q, vec3(.06*s,-.02*s,.04*s), vec3(.10*s + sw1, -.34*s*tf, .02*s), .024), 12.));
+  r = opU(r, vec2(sdCap(q, vec3(-.07*s,-.02*s,-.05*s), vec3(-.04*s - sw1, -.30*s*tf, -.08*s), .022), 12.));
+  return r;
+}
+
+// --- everything -------------------------------------------------------------
+// --- bait ball (material 19): twelve slivers milling in the foreground water
+// column, above the rocks and left of the diver; they keep to the dark — an
+// aimed lamp spot scatters the ball sideways off the beam ---
+vec2 school(vec3 p){
+  float mt = uTime*uMotion;
+  if(abs(p.x+.15)>.75 || abs(p.y-1.05)>.55 || abs(p.z-1.05)>.75) return vec2(1e5,0.);
+  vec2 flee = p.xz - uHover.xy;
+  float fl = uHover.z*(1.-smoothstep(.12,.5,length(flee)));
+  vec2 r = vec2(1e5,0.);
+  for(int i=0;i<12;i++){
+    float fi = float(i);
+    float a  = mt*(.5+.09*sin(fi*7.1)) + fi*2.199;
+    float rad= .15 + .045*sin(fi*3.7);
+    vec3 c = vec3(-.15 + rad*cos(a),
+                  1.05 + .05*sin(mt*.31+fi*1.3) + .03*sin(mt*.53+fi*2.1),
+                  1.05 + rad*.75*sin(a) + .04*sin(mt*.17+fi));
+    c.xz += normalize(flee+vec2(1e-4)) * fl * .30;
+    vec3 q = p - c;
+    float h = a + 1.5708;
+    float ch = cos(h), sh = sin(h);
+    q.xz = mat2(ch,-sh,sh,ch)*q.xz;
+    r = opU(r, vec2(sdEll(q, vec3(.042,.015,.012)), 19.));
+  }
+  return r;
+}
+
+vec2 map(vec3 p){
+  vec2 r = wreck(p);
+  r = opU(r, diver(p));
+  {  // anglerfish (materials: 14 body, 16 lure orb)
+    vec3 q = p - angPos();
+    float dq2 = dot(q,q);
+    if(dq2 > .25) r = opU(r, vec2(sqrt(dq2) - .28, 0.));  // tight-bound distance
+    if(dq2 < .25){
+      float body = sdEll(q, vec3(.17,.10,.075));
+      float tail = sdBox(vec3(q.x+.21, q.y, q.z*.5), vec3(.05,.055,.012));
+      float jaw  = sdCap(q, vec3(.03,-.045,0.), vec3(.165,-.075,0.), .018);
+      float ill  = sdCap(q, vec3(.05,.085,0.), vec3(.15,.20,0.), .009);
+      vec2 a = vec2(min(body, tail), 14.);
+      a = opU(a, vec2(jaw, 14.));
+      a = opU(a, vec2(ill, 14.));
+      a = opU(a, vec2(length(q - vec3(.21,.185,0.)) - .028, 16.));
+      a = opU(a, vec2(length(q - vec3(.10,.035,.052)) - .016, 14.));
+      r = opU(r, a);
+    }
+  }
+  r = opU(r, jelly(p, 0.));
+  r = opU(r, jelly(p, 1.));
+  r = opU(r, jelly(p, 2.));
+  r = opU(r, school(p));
+  r = opU(r, vec2(sdEll(p - vec3(-.05,.09,.95),   vec3(.28,.10,.22)), 7.));  // rocks
+  r = opU(r, vec2(sdEll(p - vec3(2.05,.07,-.75),  vec3(.34,.08,.26)), 7.));
+  r = opU(r, vec2(sdEll(p - vec3(-3.1,.10,-.35),  vec3(.30,.11,.24)), 7.));
+  r = opU(r, vec2(sdEll(p - vec3(1.15,.05,1.35),  vec3(.22,.06,.18)), 7.));
+  {  // admiralty anchor + chain of links
+    vec3 q = p - vec3(-2.95, 0., .55);
+    float shank = sdCap(q, vec3(0.,.04,0.), vec3(0.,.60,0.), .032);
+    float ring  = sdTorusXY(q, vec2(0.,.72), .085, .022);
+    float armL  = sdCap(q, vec3(0.,.14,0.), vec3(-.26,.34,0.), .024);
+    float armR  = sdCap(q, vec3(0.,.14,0.), vec3(.26,.34,0.), .024);
+    float stock = sdCap(q, vec3(-.10,.56,0.), vec3(.10,.56,0.), .02);
+    r = opU(r, vec2(min(min(shank,ring),min(armL,min(armR,stock))), 8.));
+    for(int i=0;i<6;i++){
+      float fi = float(i);
+      vec3 cp = vec3(-2.78 + fi*.30, .028, .48 - fi*.07);
+      r = opU(r, vec2(length(p-cp) - .024, 8.));
+    }
+  }
+  return r;
+}
+
+vec3 calcN(vec3 p){ vec2 e=vec2(.0022,0.);
+  return normalize(vec3(map(p+e.xyy).x-map(p-e.xyy).x, map(p+e.yxy).x-map(p-e.yxy).x, map(p+e.yyx).x-map(p-e.yyx).x)); }
+
+vec2 march(vec3 ro, vec3 rd, float tmax){
+  float t=0.; for(int i=0;i<80;i++){ vec2 h=map(ro+rd*t); if(h.x<.0016) return vec2(t,h.y); t+=h.x; if(t>tmax) break; }
+  return vec2(-1.,0.);
+}
+float shadow(vec3 ro, vec3 rd, vec3 lp){
+  float s=1., t=.06; for(int i=0;i<16;i++){
+    vec3 sp = ro+rd*t;
+    if(dot(sp-lp,sp-lp) < .017) break;          // reached the lamp: it must not shadow itself
+    float h=map(sp).x; s=min(s, 10.*h/t); t+=clamp(h,.06,.4); if(s<.02||t>4.) break; }
+  return clamp(s,0.,1.);
+}
+
+// --- materials --------------------------------------------------------------
+vec3 matCol(float m, vec3 p, vec3 n){
+  if(m<2.5){                                   // hull shell: planks + rust streaks
+    float plank = step(.5, fract(p.y*7.));
+    vec3 c = mix(vec3(.085,.125,.165), vec3(.105,.150,.185), plank);
+    c = mix(c, vec3(.30,.20,.11), smoothstep(.52,.74, fbm(vec2(p.x*2.4, p.y*5.5)))*.65);
+    c *= .9 + .2*noise(p.xz*4.);
+    return c; }
+  if(m<3.5){                                   // side walls: portholes on the camera face
+    vec3 c = vec3(.09,.13,.175);
+    c = mix(c, vec3(.32,.21,.11), smoothstep(.5,.75, fbm(vec2(p.x*2.1+5., p.y*5.)))*.6);
+    float bow = smoothstep(-2.30, -2.62, p.x);          // the bow end stands highest off the sand —
+    float barn = smoothstep(.52,.78, fbm(vec2(p.x*6.5, p.y*6.5)+7.3));  // dense pale barnacle colonies
+    c = mix(c, vec3(.66,.68,.62), bow*barn*.90);        // catch the faint light at any aim
+    float side = smoothstep(.4,.7,n.z);
+    for(int i=0;i<3;i++){
+      float px = -2.15 + float(i)*.40;
+      float dd = length(vec2(p.x-px, p.y-.27));
+      float rim = (1.-smoothstep(.048,.062,dd))*side;
+      float glass = (1.-smoothstep(.020,.028,dd))*side;
+      c = mix(c, vec3(.04,.06,.09), rim*.9);
+      c = mix(c, vec3(.50,.58,.60), glass);
+    }
+    return c; }
+  if(m<4.5){                                   // deck planks
+    float g = fract(p.z*9.);
+    vec3 c = mix(vec3(.11,.13,.15), vec3(.14,.17,.185), hash(vec2(floor(p.z*9.),2.))*.7);
+    if(g<.12) c = vec3(.05,.07,.09);
+    c = mix(c, vec3(.30,.20,.12), smoothstep(.55,.8,fbm(p.xz*vec2(1.2,4.)))*.4);
+    return c; }
+  if(m<5.5){                                   // ribs / keel / stern post: bleached
+    vec3 c = vec3(.42,.42,.38);
+    c = mix(c, vec3(.24,.20,.15), smoothstep(.4,.7,noise(vec2(p.x*6.,p.y*3.)))*.55);
+    c = mix(c, vec3(.30,.18,.10), smoothstep(.55,.8,fbm(p.xz*3.+p.y*2.))*.4);
+    return c; }
+  if(m<6.5){                                   // mast / yard / ropes
+    return mix(vec3(.12,.10,.08), vec3(.17,.14,.10), noise(p.xz*6.+p.y)); }
+  if(m<7.5){                                   // rocks
+    return mix(vec3(.09,.115,.14), vec3(.15,.18,.20), fbm(p.xz*3.5)); }
+  if(m<8.5){                                   // anchor iron: barnacle-crusted
+    vec3 c = vec3(.10,.11,.13) + .04*noise(p.xz*8.);
+    float barn = smoothstep(.52,.80, fbm(vec2(p.x*9., p.y*9.)+3.1));
+    return mix(c, vec3(.78,.80,.74), barn*.92);
+  }
+  if(m<9.5){                                   // diver suit: canvas, mid-tone so the figure reads
+    return mix(vec3(.22,.27,.31), vec3(.28,.34,.38), noise(vec2(p.y*14., p.x*10.))*.6); }
+  if(m<10.5){                                  // tank steel
+    return mix(vec3(.24,.30,.35), vec3(.32,.39,.44), noise(vec2(p.y*9., p.x*7.))); }
+  if(m<11.5){                                  // brass helmet + lamp body
+    vec3 c = mix(vec3(.45,.33,.15), vec3(.62,.46,.20), noise(vec2(p.y*10., p.x*8.)));
+    c = mix(c, vec3(.30,.22,.11), smoothstep(.5,.75,fbm(vec2(p.z*8.,p.y*8.+3.)))*.4);
+    return c; }
+  if(m<12.5) return vec3(.30,.62,.72);         // jelly bell
+  if(m<13.5) return vec3(.55,.95,1.);          // jelly core
+  if(m<14.5){                                  // anglerfish body
+    return mix(vec3(.065,.075,.09), vec3(.11,.12,.135), noise(p.xz*12.)*.5); }
+  if(m<15.5) return vec3(.9,.75,.45);          // lamp lens (emissive added in shade)
+  if(m<16.5) return vec3(.78,.95,.84);         // lure orb (emissive added in shade)
+  if(m<17.5) return vec3(.52,.57,.62);         // pale rubber fins (figure anchors)
+  if(m<19.5) return vec3(.40,.47,.50);         // bait ball: pale slivers that catch the cone
+  return vec3(.44,.78,.85);                    // jelly tentacle strands (brighter than the bell)
+}
+
+float jellyHeatAt(vec3 p){
+  float jp = 0.;
+  for(int i=0;i<3;i++){
+    float fi = float(i);
+    float s = jellyScale(fi);
+    jp = max(jp, jellyPulse(fi) * (1.-smoothstep(s*.5, s*1.1, length(p-jellyPos(fi)))));
+  }
+  return jp;
+}
+float heatOf(float m, vec3 p){
+  float al = smoothstep(.58,.82, fbm(p.xz*2.4 + p.y*1.7));   // faint algae (vision only)
+  // thermal architecture: growth lives where the sea touches the ship — a
+  // colonized waterline band traces the sheer, the exposed rib cage glows as
+  // bone, rust blooms ring the portholes. Tarred planks stay cold: form by heat.
+  float wl  = smoothstep(.02,.10,p.y)*(1.-smoothstep(.16,.34,p.y));
+  float pat = .55+.45*fbm(p.xz*3.1 + p.y*2.2);
+  if(m<2.5)  return .12 + .06*noise(p.xz*3.) + .55*wl*pat + .12*al;      // hull shell: sheer line of growth
+  if(m<3.5){ float ph = 0.;                                              // side walls: porthole rust blooms
+    for(int i=0;i<3;i++){ float px = -2.15 + float(i)*.40;
+      ph = max(ph, 1.-smoothstep(.03,.062,length(vec2(p.x-px, p.y-.27)))); }
+    return .18 + .26*al + .48*wl*pat + .42*ph; }
+  if(m<4.5)  return .15 + .05*step(.5,fract(p.z*9.)) + .12*al;           // deck: plank lines
+  if(m<5.5)  return .58 + .14*noise(vec2(p.x*6.,p.y*3.)) + .10*al;       // ribs/keel: colonized bone — the brightest frame
+  if(m<6.5)  return .09 + .12*al;                                        // spars hang clear of the growth
+  if(m<7.5)  return .16 + .10*al;                                        // rocks
+  if(m<8.5)  return .22 + .30*smoothstep(.52,.80,fbm(vec2(p.x*9.,p.y*9.)+3.1)) + .08*al;  // anchor crust
+  if(m<9.5)  return .44;                       // warm-blooded diver — a graduated signature:
+  if(m<10.5) return .34;                       // hot brass head, warm suit, cool steel, cold extremities
+  if(m<11.5) return .62;
+  if(m<12.5) return .62 + .25*jellyHeatAt(p);
+  if(m<13.5) return .97;
+  if(m<14.5)  return .10 + .78*exp(-dot(p-(angPos()+vec3(.10,.035,.052)), p-(angPos()+vec3(.10,.035,.052)))*4000.);  // cold fish, hot eye
+  if(m<15.5) return .25 + .75*sputterAmt();
+  if(m<16.5) return .10 + .92*lureGlow();
+  if(m<17.5) return .30;                       // fins: blood has retreated to the core
+  if(m<19.5) return .26;                       // cold bait fish
+  return .60 + .20*jellyHeatAt(p);             // tentacle strands: living threads
+}
+
+vec3 fogCol(vec3 p){
+  float h = clamp(p.y*.5+.5, 0., 1.);
+  return mix(vec3(.030,.055,.088), vec3(.045,.082,.128), h);
+}
+
+// --- shading ----------------------------------------------------------------
+vec4 shadeObj(vec3 p, float m, float t, vec3 rd){
+  vec3 n = calcN(p);
+  vec3 alb = matCol(m,p,n);
+  float heat = heatOf(m,p);
+  float sput = sputterAmt();
+  vec3 lp = lampPos();
+  vec3 tl = lp - p;
+  float dl = max(length(tl), 1e-3);
+  vec3 Ll = tl/dl;
+  float lamp = lampConeAt(p)*sput;
+  float dif = max(dot(n,Ll),0.);
+  float sh = (lamp*dif > .004) ? shadow(p+n*.02, Ll, lp) : 1.;
+  vec3 c = alb * ( vec3(.105,.15,.225)*(1. + .55*max(n.y,0.))                  // deep twilight fill
+                 + vec3(.05,.085,.12)*max(dot(n,normalize(vec3(-.25,.75,.35))),0.)*.6
+                 + vec3(1.,.88,.62)*lamp*dif*sh*26. );
+  if(m>1.5 && m<9.5){                          // wreck/rocks/iron: surface-spill rim —
+    float fres = pow(1.-abs(dot(n,rd)), 1.8);  // silhouettes the ship against black water
+    c += alb * vec3(.42,.62,.80) * fres * 1.15;
+    c += alb * vec3(.30,.45,.62) * max(dot(n, normalize(vec3(.18,.9,-.4))), 0.) * .32; // top-edge spill
+  }
+  c += alb * vec3(1.,.88,.62) * exp(-dot(tl,tl)*5.) * 1.05 * sput
+       * (.30 + .70*max(dot(n,Ll),0.));                    // lens spill: lights its own brass + suit, facing-weighted
+  heat += exp(-dot(tl,tl)*5.)*.4;
+  if(m>8.5 && m<11.5 || m>16.5){                // diver figure: carved out of the black water
+    float fres = pow(1.-abs(dot(n,rd)), 1.8);
+    c += alb * vec3(.42,.62,.80) * fres * 1.05;                     // cool water rim on the silhouette
+    c += alb * vec3(1.,.82,.55) * .20 * max(-n.y,0.) * sput;        // warm bounce off the lamp-lit sand
+  }
+  if(m>8.5 && m<10.5){                        // diver suit/tank: rim-lit by the jellies drifting behind
+    float jback = 0.;
+    for(int i=0;i<3;i++){
+      float fi = float(i);
+      vec3 jl = jellyPos(fi) - p;
+      float dj = max(length(jl), 1e-3);
+      jback += (dot(n, jl/dj)*.5+.5) * 6.0/(1.+dj*dj*2.) * (.6+.4*jellyPulse(fi));   // half-lambert wrap
+    }
+    c += alb * vec3(.35,.80,.90) * jback;     // translucent bell glow wraps the silhouette
+    heat += jback * .12;                      // ...and warms it only slightly in biolum vision
+  }
+  heat += lamp*dif*sh*( (m>8.5&&m<11.5) || m>16.5 ? .55 : 1.6 );   // diver reads by metabolism, not by lamp
+  if(m>11.5 && m<12.5){                        // jelly bell: luminous translucent membrane
+    float jp = jellyHeatAt(p);
+    float sJ = .34; float dmin = 1e9; float kJ = 0.;   // owning jelly — smaller bells glow brighter
+    for(int i=0;i<3;i++){ float fi=float(i); float dj=length(p-jellyPos(fi)); if(dj<dmin){ dmin=dj; sJ=jellyScale(fi); kJ=fi;} }
+    vec3 jc = jellyTint(kJ) * (1. + (.34-sJ)*1.5);
+    c = c*.30 + alb*vec3(1.,.88,.62)*lamp*dif*26.*.30*(1.-sh)    // translucent membrane: no hard shadow
+    + jc*(.48+.28*jp);               // self-glow dominates: readable from any side
+    c += jc*(.34+.34*jp)*max(n.y,0.);          // photophore band across the dome top
+    c += jc*lamp*(.25+.75*abs(dif))*2.2;       // subsurface: beam shines through the membrane
+    heat = .70+.25*jp + lamp*1.4;
+  }
+  if(m>12.5 && m<13.5){                        // jelly core: emissive
+    float jp = jellyHeatAt(p);
+    float sJ = .34; float dmin = 1e9; float kJ = 0.;
+    for(int i=0;i<3;i++){ float fi=float(i); float dj=length(p-jellyPos(fi)); if(dj<dmin){ dmin=dj; sJ=jellyScale(fi); kJ=fi;} }
+    float comp = 1. + (.34-sJ)*1.5;
+    c += jellyTint(kJ)*1.45*(.55+.35*jp)*comp;
+    heat = max(heat,.97);
+  }
+  if(m>13.5 && m<14.5){                        // anglerfish: lit by its own lure
+    float lum = lureGlow();
+    vec3 lureP = angPos() + vec3(.21,.185,0.);
+    vec3 tl2 = lureP - p;
+    float dl2 = max(length(tl2), 1e-3);
+    c += vec3(.45,.70,.55) * lum * exp(-dl2*dl2*25.) * max(dot(n,tl2/dl2),0.) * .95;  // face glows
+    vec3 a1 = angPos() + vec3(.05,.085,0.);     // luminous illicium: the stalk reads as a
+    vec3 ba = angPos() + vec3(.15,.20,0.) - a1; // thread of light tying the orb to the wreck
+    vec3 pa2 = p - a1;
+    float hseg = clamp(dot(pa2,ba)/dot(ba,ba), 0., 1.);
+    float illD = length(pa2 - ba*hseg);
+    c += vec3(.55,1.,.72) * lum * exp(-illD*illD*900.) * .30;
+    float eyeD = length(p - (angPos() + vec3(.10,.035,.052)));
+    c = mix(c, vec3(.85,.98,.90), lum*.9*smoothstep(.020,.008,eyeD));                 // eye glint
+  }
+  if(m>14.5 && m<15.5){                        // lamp lens
+    c += vec3(1.,.85,.55)*sput*1.35;
+    heat = max(heat, .25+.75*sput);
+  }
+  if(m>15.5){                                  // lure orb — a green-white signal light
+    float lum = lureGlow();
+    c += vec3(.68,1.,.78)*lum*1.5;
+    heat = max(heat, .08+.92*lum);
+  }
+  if(m>17.5){                                  // jelly tentacles: strands read in unlit frames
+    float jp = jellyHeatAt(p);
+    float sJ = .34; float dmin = 1e9; float kJ = 0.;
+    for(int i=0;i<3;i++){ float fi=float(i); float dj=length(p-jellyPos(fi)); if(dj<dmin){ dmin=dj; sJ=jellyScale(fi); kJ=fi;} }
+    vec3 jc = jellyTint(kJ) * (1. + (.34-sJ)*1.5);
+    c = c*.22 + jc*(.55+.30*jp);
+    heat = .60+.25*jp;
+  }
+  if(m < 8.5){
+    float crest = smoothstep(.26,.77,n.y) + .55*(1.-smoothstep(.05,.27,abs(dot(n,rd))));
+    float ripple = noise(p.xz*4. + p.y*2. + uTime*uMotion*.24);
+    c += vec3(.06,.32,.39)*crest*(.31+.62*smoothstep(.39,.70,ripple));
+    if(m > 1.5 && m < 6.5){
+      c += vec3(.09,.19,.24)*(.55 + .65*max(n.y,0.));
+      if(m > 2.5 && m < 3.5 && n.z > .4){
+        float port = length(vec2(abs(p.x+1.75)-.4, p.y-.27));
+        port = min(port,length(vec2(p.x+1.75,p.y-.27)));
+        if(port < .075) c = port < .048 ? vec3(.86,.66,.33) : vec3(.03,.09,.14);
+      }
+    }
+  } else if(m < 11.5){
+    c = min(c,vec3(.87,.70,.50)) + vec3(.32,.18,.03)*smoothstep(-.2,.8,n.y);
+  }
+  float fog = 1.-exp(-max(0., t-19.2)*.22);
+  c = mix(c, fogCol(p), fog);
+  gBio = mix(heat, .07, fog*.55);   // bio vision sees through the murk
+  return vec4(c, 1.);
+}
+
+float blobR(vec2 xz){
+  float a = atan(xz.y, xz.x);
+  vec2 d = vec2(cos(a), sin(a));
+  return 4.60 + .8*(fbm(d*1.5+2.)-.5)*2. + uMotion*.22*noise(d*4.+uTime*.03);
+}
+
+vec4 floorShade(vec3 p, float t){
+  vec2 q = p.xz;
+  float r = length(q - vec2(-0.7, 0.3));
+  float R = blobR(q - vec2(-0.7, 0.3));
+  float alpha = smoothstep(R, R-.55, r);
+  if(alpha < .02) return vec4(fogCol(p), 0.);
+  float n1 = fbm(q*.85);
+  vec2 duv = mat2(.94,-.34,.34,.94)*q;                 // dune axis, diagonal across the floor
+  float ph = duv.x*1.35 + fbm(q*.9)*3.0;
+  float dune = pow(1.-abs(sin(ph)), 3.);               // sharp crests, soft troughs
+  vec3 alb = mix(vec3(.115,.145,.165), vec3(.155,.170,.165), n1*.8);
+  alb = mix(alb, vec3(.205,.195,.152), dune*.42);      // crests catch the light
+  alb = mix(alb, vec3(.23,.16,.10), smoothstep(.55,.8,fbm(q*2.3+7.))*.35);
+  float sput = sputterAmt();
+  vec3 lp = lampPos();
+  float lamp = lampConeAt(p)*sput;
+  vec3 Ll = (lp-p)/max(length(lp-p),1e-3);
+  float sh = shadow(p+vec3(0.,.02,0.), Ll, lp);
+  float dif = max(Ll.y, 0.);
+  float pool = lamp*dif*sh;
+  vec3 c = alb * ( vec3(.163,.233,.349) + vec3(1.,.88,.62)*pool*26. );
+  float caT = uTime*.35*uMotion;                       // caustic web riding on the pool
+  float w1 = fbm(q*3.1 + vec2(caT*.5, -caT*.3));
+  float w2 = fbm(q*5.3 - vec2(caT*.4, caT*.25) + 5.);
+  float ca = pow(max(0., 1.-abs(w1-w2)*2.6), 5.);
+  c += vec3(.95,.85,.62) * pool * ca * .50;
+  float heat = .10 + .08*n1 + .34*smoothstep(.6,.85, fbm(q*1.6+3.3)) + pool*(1.1 + .5*ca);
+  {  // colonized sand rings the wreck — the hull silhouettes inside its own glow halo
+    vec2 wc = (q - vec2(-1.55,-.55)) * vec2(1., 1.6);
+    float dw = length(wc);
+    float ring = smoothstep(1.6,.7,dw) * smoothstep(.30,.75,dw);
+    heat += ring * .26 * (.5 + .5*fbm(q*2.2+3.3));
+  }
+  float sp = step(.93, noise(q*9.)) * smoothstep(.35,.7, fbm(q*1.3+11.));  // detritus in patches
+  c = mix(c, vec3(.30,.31,.28), sp*.35);
+  float fog = 1.-exp(-max(0., t-19.2)*.34);
+  c = mix(c, fogCol(p), fog);
+  gBio = mix(heat, .06, fog*.55);
+  return vec4(c, alpha);
+}
+
+// --- volumetric + particle overlays (ray-based, occluded at tHit) -----------
+vec3 beamGlow(vec3 c, vec3 ro, vec3 rd, float tHit){
+  float sput = sputterAmt();
+  if(sput<.03) return c;
+  vec3 lp = lampPos(), ld = lampDir();
+  float L = ld.y < -.05 ? min(-lp.y/ld.y, 4.6) : 4.6;   // axis reaches the sand pool
+  vec3 pa = ro - lp;
+  float db = dot(rd, ld);
+  float dn = max(1. - db*db, 1e-4);
+  float t = (dot(ld,pa)*db - dot(rd,pa)) / dn;           // closest approach on the view ray
+  float s = clamp(dot(ld,pa) + t*db, 0., L);             // ...and on the beam axis
+  t = dot(lp + ld*s - ro, rd);
+  if(t<0. || t>tHit) return c;                           // behind camera / behind geometry
+  vec3 perp = ro + rd*t - (lp + ld*s);
+  float rad = length(perp);
+  float coneR = .05 + .38*s;
+  if(rad > coneR*1.3) return c;
+  float body = smoothstep(coneR, coneR*.30, rad);        // cone body
+  float core = smoothstep(coneR*.45, coneR*.06, rad);    // hot core near the axis
+  float rim  = exp(-(rad-coneR*.78)*(rad-coneR*.78)/(coneR*coneR*.10))*.35;  // visible cone edge
+  float dust = .62 + .55*fbm(vec2(s*2.3 - uTime*.30*uMotion, rad*4.2 + perp.y*2.5) + s*.7);
+  float fall = 1./(1. + s*s*.30);                        // scattering falls with distance
+  float endf = smoothstep(L, L-.65, s);                  // dies into the pool, no hard cut
+  float flare= exp(-s*8.)*.30;                           // small lamp flare at the origin
+  float I = (body*(.55+.45*dust) + core*.65 + rim*(.45+.55*dust))*fall*endf*sput + flare*endf*sput;
+  vec3 bc = mix(vec3(1.,.88,.60), vec3(.62,.72,.80), smoothstep(0.,L,s)*.5);  // cools with depth
+  c = mix(c, bc, clamp(I,0.,.60));
+  gBio = max(gBio, clamp(I*1.35, 0., 1.));
+  return c;
+}
+
+vec3 jellyHalo(vec3 c, vec3 ro, vec3 rd, float tHit){
+  for(int i=0;i<3;i++){
+    float fi = float(i);
+    vec3 jp = jellyPos(fi);
+    float s = jellyScale(fi);
+    float pu = jellyPulse(fi);
+    float comp = 1. + (.34-s)*1.5;             // parity: smaller bells glow as bright as the big one
+    vec3 tint = jellyTint(fi)*1.18;
+    vec3 v = jp - ro;
+    float tb = dot(v, rd);
+    if(tb > tHit + .2) continue;
+    float dperp = length(v - rd*tb);
+    float g = exp(-dperp*dperp/(s*s*3.2));
+    c = mix(c, tint*comp, clamp(g*(.22+.20*pu)*comp, 0., .5));
+    float halo = dperp/s;
+    float age = uTime-uSput-(.38+.48*fi);
+    if(age > 0. && age < 1.){
+      float ring = exp(-abs(halo-1.-age*2.*uMotion)*8.)*(1.-age);
+      c += tint*(ring*.85+g*(1.-age)*.44);
+      gBio += ring;
+    }
+    float rim = 1.-smoothstep(.02,.14,abs(halo-(.86+.16*pu)));
+    c += vec3(.34,.72,.78)*rim*(.24+.46*pu);
+    gBio = max(gBio, (.55 + .2*pu) * g * g * 2.6);  // heat hugs the bell (quadratic falloff)
+  }
+  return c;
+}
+
+vec3 bubbles(vec3 c, vec3 ro, vec3 rd, float tHit){
+  float sput = sputterAmt();
+  for(int s=0;s<3;s++){
+    float fs = float(s);
+    vec3 org = fs<.5 ? mouthPos() : (fs<1.5 ? vec3(-.60,.30,-.30) : vec3(1.75,.05,-.95));
+    float rate = fs<.5 ? .55 : (fs<1.5 ? .40 : .30);
+    for(int i=0;i<6;i++){                                    // 6 beads/stream: chain continuity at 3px
+      float fi = float(i);
+      float h1 = hash(vec2(fi*3.1+fs*7.7, 1.3));
+      float h2 = hash(vec2(fi*5.3+fs*3.1, 9.2));
+      float u = fract(uTime*uMotion*rate*(.75+.5*h1) + h2);
+      float rad = .020 + .014*h1;               // bigger beads: each spans a real pixel cell
+      vec3 bp = org + vec3(uMotion*.05*sin(uTime*1.7 + fi*2.1 + fs*3. + u*7.),
+                           .15 + u*1.9,
+                           uMotion*.05*cos(uTime*1.3 + fi*1.7 + fs*2. + u*6.));
+      vec3 v = bp - ro;
+      float tb = dot(v, rd);
+      if(tb > tHit) continue;
+      float dperp = length(v - rd*tb);
+      float g = 1.-smoothstep(rad*.55, rad*1.5, dperp);      // bead body: spans ~2 cells
+      if(g<=0.) continue;
+      float glint = 1.-smoothstep(rad*.12, rad*.45, dperp);  // refractive core fills a cell
+      float lampB = clamp(lampConeAt(bp)*sput*9., 0., 1.);
+      vec3 bc = mix(vec3(.62,.82,.94), vec3(1.,.95,.78), lampB);
+      c = mix(c, bc, g*g*(.62+.30*lampB));                   // quadratic edge: lands a solid slot
+      c = mix(c, vec3(.85,1.,1.), glint*(.55+.45*lampB));    // air-water glint: reads as glass, not murk
+      gBio = max(gBio, (.35 + lampB*.45)*max(g, glint));
+    }
+  }
+  return c;
+}
+
+vec3 lureHalo(vec3 c, vec3 ro, vec3 rd, float tHit){
+  float lum = lureGlow();
+  if(lum<.02) return c;
+  vec3 ap = angPos() + vec3(.21,.185,0.);
+  vec3 v = ap - ro;
+  float tb = dot(v, rd);
+  if(tb > tHit) return c;
+  vec3 pp = v - rd*tb;
+  float dperp = length(pp);
+  float g = exp(-dperp*dperp*38.);
+  // diamond core: after quantization a plus-shaped sparkle — a signal lamp,
+  // not a round bubble bead (bubbles stay gaussian blue-white)
+  float dia = 1.-smoothstep(0., .050, abs(pp.x)+abs(pp.y)+abs(pp.z)*.5);
+  vec3 lc = vec3(.62,1.,.74);
+  c = mix(c, lc, clamp(g*lum*.85 + dia*lum*.40, 0., .85));
+  gBio = max(gBio, lum * (g*1.6 + dia*.5));
+  return c;
+}
+
+vec3 snow(vec3 c, vec3 ro, vec3 rd, float tHit){
+  float sput = sputterAmt();
+  for(int i=0;i<6;i++){
+    float fi = float(i);
+    float h1 = hash(vec2(fi,17.)), h2 = hash(vec2(fi,29.)), h3 = hash(vec2(fi,43.));
+    vec3 sp = vec3(-3.2 + 4.2*h1 + uMotion*.25*sin(uTime*.16+fi*2.),
+                   .1 + mod(h2*3.4 - uTime*.10*uMotion, 3.4),
+                   -1.4 + 2.6*h3);
+    vec3 v = sp - ro;
+    float tb = dot(v, rd);
+    if(tb > tHit) continue;
+    float dperp = length(v - rd*tb);
+    float g = exp(-dperp*dperp*2200.);
+    float lampB = clamp(lampConeAt(sp)*sput*5., 0., 1.);
+    c = mix(c, mix(vec3(.5,.62,.72), vec3(1.,.93,.75), lampB), g*(.16+.5*lampB));
+    gBio = max(gBio, (.28 + lampB*.4) * g);
+  }
+  return c;
+}
+
+// --- bioluminescence vision ramp --------------------------------------------
+// stops re-spaced (round 5): the .10-.60 heat band — colonized wreck, sand
+// growth, diver metabolism — now spans the full colour span instead of
+// collapsing into the two darkest teals.
+vec3 bioRamp(float h){
+  h = clamp(h,0.,1.);
+  vec3 c = mix(vec3(.008,.016,.028), vec3(.012,.055,.09), smoothstep(0.,.10,h));
+  c = mix(c, vec3(.02,.13,.17),  smoothstep(.10,.22,h));
+  c = mix(c, vec3(.03,.24,.25),  smoothstep(.22,.36,h));
+  c = mix(c, vec3(.07,.42,.35),  smoothstep(.36,.52,h));
+  c = mix(c, vec3(.20,.62,.44),  smoothstep(.52,.68,h));
+  c = mix(c, vec3(.45,.80,.55),  smoothstep(.68,.82,h));
+  c = mix(c, vec3(.93,1.,.9),    smoothstep(.82,.93,h));
+  return c;
+}
+
+void main(){
+  // pixelate: every fragment inside a uPx x uPx cell computes the cell centre
+  vec2 cell = floor(gl_FragCoord.xy / uPx);
+  vec2 frag = (cell + .5) * uPx;
+  vec2 uv = (frag - .5*uRes) / (.5*uRes.y) * uScale;
+  uv += uMotion * vec2(.05*sin(uTime*.13), .035*sin(uTime*.17+2.));
+
+  vec3 fw = normalize(vec3(-1., -.58, -.66));
+  vec3 rt = normalize(cross(fw, vec3(0.,1.,0.)));
+  vec3 up = cross(rt, fw);
+  vec3 ro = TARGET + rt*uv.x + up*uv.y - fw*20.;
+  vec3 rd = fw;
+
+  float tw = -ro.y/rd.y;                       // analytic seafloor plane y=0
+  vec2 h = march(ro, rd, min(tw, 27.));
+  float tHit = (h.x>0. && h.x<tw) ? h.x : tw;
+
+  vec4 col;
+  if(h.x>0. && h.x<tw){
+    col = shadeObj(ro+rd*h.x, h.y, h.x, rd);
+  } else {
+    col = floorShade(ro+rd*tw, tw);
+  }
+
+  vec3 c = col.rgb;
+  {  // god shafts slanting down from the surface — two interleaved ridge
+    // frequencies (coverage guaranteed across the full frame width, incl. the
+    // right edge) displaced+eroded by fbm so no two columns look alike.
+    // Painted BEFORE the particles: shafts are the water column the particles
+    // float in front of — an .85 shaft mix would otherwise erase every bead.
+    vec2 sp = vec2(uv.x + uv.y*.42, uv.y*.30 - uTime*.022*uMotion);
+    float f1 = fbm(sp*.35 + 2.2) - .5;
+    float m1 = max(sin(sp.x*1.7 + f1*5.2), 0.);
+    float m2 = max(sin(sp.x*3.1 + f1*7.4 + 2.4), 0.);
+    float ray = pow(m1, 2.2)*1.00 + pow(m2, 3.0)*.45 + pow(m1, 11.)*.60;  // wide columns, gap fillers, cores
+    ray *= .55 + .45*fbm(uv*.4 + vec2(3.3,8.1));
+    ray *= smoothstep(-2.1, 1.2, uv.y) * (.62 + .38*smoothstep(.4, 2.2, uv.y));
+    ray *= mix(1., .55 + .45*noise(vec2(uTime*.35,9.1)), uMotion);
+    ray *= clamp((tHit - 13.)/9., 0., 1.);       // lives in the open water column, occluded by the wreck
+    c = mix(c, vec3(.15,.60,.72), clamp(ray*1.18, 0., .85));
+    float shaft = 1.-smoothstep(.72,1.,length(uv/vec2(3.2,2.56)));
+    col.a = max(col.a, smoothstep(.06,.36,ray)*shaft*.88);
+    gBio = max(gBio, ray*.24);
+  }
+  c = beamGlow(c, ro, rd, tHit);
+  c = jellyHalo(c, ro, rd, tHit);
+  c = bubbles(c, ro, rd, tHit);
+  c = lureHalo(c, ro, rd, tHit);
+  c = snow(c, ro, rd, tHit);
+
+  float th = bayer8(cell);
+  vec3 bg = uVision>.5 ? uPalV[0] : uPal[0];
+  if(col.a < th*.98 + .01){ gl_FragColor = vec4(bg,1.); return; }
+
+  c = clamp(c, 0., 1.);
+  c = mix(c*vec3(1.08,1.48,1.42), c, uVision);  // cool deep-water grade (normal mode)
+  c = mix(c, bioRamp(gBio), uVision);
+
+  float d1=1e9, d2=1e9; vec3 c1=bg, c2=bg;
+  for(int i=1;i<16;i++){
+    vec3 pc = uVision>.5 ? uPalV[i] : uPal[i];
+    vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
+    if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
+  }
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
+  gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
+}`;
+
+const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+
+const PALETTE = ['#05070e', // 0 page — near-black abyss
+  '#091930','#103553','#134e6d','#2a5480',            // deep water steps (spread for form read)
+  '#208e9b','#5c4a33','#8a6f4a','#c9a05e',            // haze, warm sand/brass
+  '#f6d992','#1a2836','#35505f',                      // lamp hot, hull/suit, steel
+  '#38d8c1','#85ffdf','#b8ecf7','#ddf2e4'];           // jelly cyans -> lure pale
+
+const PALETTE_V = ['#010408', // 0 vision void
+  '#03101a','#052130','#083a44','#0b5a54',            // cold blue -> teal
+  '#127a60','#23976a','#3fb273','#62c47e',            // teal -> green
+  '#88d78a','#ace79c','#ccf4b8','#e6fcd8',            // green -> pale
+  '#f6ffec','#ffffff','#fdfffa'];                     // hot whites
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
+if(!gl) throw new Error('WebGL not available in this browser/view');
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog); if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog,'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n + '[0]');
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
+gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
+gl.uniform3fv(U('uPalV'), new Float32Array(PALETTE_V.flatMap(hex)));
+
+const SCALE = 2.6, PX_CSS = 2;
+const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
+let dpr = 1;
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = canvas.getBoundingClientRect();
+  canvas.width = Math.round(r.width*dpr); canvas.height = Math.round(r.height*dpr);
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+addEventListener('resize', resize); resize();
+
+// --- camera maths mirrored in JS so the cursor lands on the seafloor --------
+const TARGET = [-0.35, 0.78, 0.0];
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x/l); };
+const fw = norm([-1,-.58,-.66]);
+const rt = norm([-fw[2], 0, fw[0]]);
+const up = [rt[1]*fw[2]-rt[2]*fw[1], rt[2]*fw[0]-rt[0]*fw[2], rt[0]*fw[1]-rt[1]*fw[0]];
+function toGround(clientX, clientY){
+  const ct = clock();
+  const drift = motionNow() ? [ .05*Math.sin(ct*.13), .035*Math.sin(ct*.17+2) ] : [0,0]; // shader pan mirror
+  const r = canvas.getBoundingClientRect();
+  const u = ((clientX - r.left) - r.width/2) / (r.height/2) * SCALE + drift[0];
+  const v = -((clientY - r.top) - r.height/2) / (r.height/2) * SCALE + drift[1];
+  const ro = [0,1,2].map(i => TARGET[i] + rt[i]*u + up[i]*v - fw[i]*20);
+  const t = -ro[1]/fw[1];
+  return [ro[0]+fw[0]*t, ro[2]+fw[2]*t];
+}
+
+// JS twins of the shader choreography (verification hooks use them)
+function diverPosJS(t){ const m = motionNow();
+  return { x:.95+m*.07*Math.sin(t*.11), y:1.02+m*.22*Math.sin(t*.13+1), z:.42+m*.06*Math.sin(t*.07) }; }
+function pitchJS(t){ return .22 + motionNow()*.05*Math.sin(t*.5); }
+function lampPosJS(t){
+  const D = diverPosJS(t), pr = pitchJS(t), cp = Math.cos(pr), sp = Math.sin(pr);
+  const l = [-.215,.115,0];
+  return { x: D.x + cp*l[0]-sp*l[1], y: D.y + sp*l[0]+cp*l[1], z: D.z + l[2] };
+}
+function scanTarget(t){ return [-0.55 + 1.05*Math.sin(t*.21), -0.25 + 0.85*Math.sin(t*.15+2.)]; }
+let motionOv = null;                             // test hook override (null = follow matchMedia)
+const motionNow = () => motionOv !== null ? motionOv : motion;
+
+const hover = { x:0, z:0, active:false };       // raw cursor on the seafloor
+const aim = { x:-0.33, z:0.46 };                // eased lamp aim
+let sputT0 = -99;
+let nextReply = 3;
+let vision = 0, visionT = 0;
+
+function poke(x, z, t){
+  sputT0 = (typeof t === 'number') ? t : clock();
+  nextReply = 0;
+  blip('sputter');
+}
+function setVision(on){
+  visionT = on?1:0;
+  document.body.classList.toggle('vision', on);
+  document.getElementById('bVision').classList.toggle('on', on);
+  if(on !== (vision>.5)) blip('vision');
+}
+
+canvas.addEventListener('pointermove', e => { const [x,z] = toGround(e.clientX,e.clientY); Object.assign(hover,{x,z,active:true}); });
+canvas.addEventListener('pointerleave', () => hover.active = false);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
+  const [x,z] = toGround(e.clientX,e.clientY); poke(x,z); });
+
+// --- tiny synth (no assets, muted by default); created lazily on first gesture
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.39;
+  const tail = AC.createGain();
+  tail.gain.value = 0.29;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const current = wind*(.066 + .026*swell);
+      const drone = Math.sin(tau*82*t) + .56*Math.sin(tau*123*t + side*.44);
+      return current + .016*drone*(.5+.5*swell) + chime(t, 8, .64, 554, .012);
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
+function blip(kind, index){
+  if(muted) return;
+  const t = AC.currentTime;
+  if(kind==='sputter'){                     // lamp dying: crackle + fall
+    const b=AC.createBuffer(1, AC.sampleRate*.35|0, AC.sampleRate), d=b.getChannelData(0);
+    for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.4)*(i%7<2?1:.2);
+    const s=AC.createBufferSource(); s.buffer=b;
+    const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=800; f.Q.value=.6;
+    const g=AC.createGain(); g.gain.setValueAtTime(.25,t); g.gain.exponentialRampToValueAtTime(.001,t+.35);
+    s.connect(f).connect(g).connect(effects); s.start(t);
+    const o=AC.createOscillator(), g2=AC.createGain(); o.type='sawtooth';
+    o.frequency.setValueAtTime(220,t); o.frequency.exponentialRampToValueAtTime(60,t+.3);
+    g2.gain.setValueAtTime(.08,t); g2.gain.exponentialRampToValueAtTime(.001,t+.32);
+    o.connect(g2).connect(effects); o.start(t); o.stop(t+.34);
+  } else if(kind==='reply'){
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.frequency.value=[330,440,660][index];
+    g.gain.setValueAtTime(.0001,t);
+    g.gain.linearRampToValueAtTime(.055,t+.035);
+    g.gain.exponentialRampToValueAtTime(.0001,t+.55);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.56);
+  } else if(kind==='vision'){               // sonar ping
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+    o.frequency.setValueAtTime(620,t); o.frequency.exponentialRampToValueAtTime(940,t+.16);
+    g.gain.setValueAtTime(.07,t); g.gain.exponentialRampToValueAtTime(.001,t+.2);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.22);
+  }
+}
+function setMuted(m){
+  const b = document.getElementById('bSound');
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
+addEventListener('keydown', e => {
+  if(e.key==='v' || e.key==='V') setVision(visionT < .5);
+  if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
+});
+document.getElementById('bVision').addEventListener('click', () => setVision(visionT < .5));
+document.getElementById('bSound').addEventListener('click', () => setMuted(!muted));
+
+// --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
+let last = 0;
+function frame(t){
+  while(nextReply < 3 && t - sputT0 >= .38 + .48*nextReply){
+    if(t - sputT0 < .76 + .48*nextReply) blip('reply',nextReply);
+    nextReply++;
+  }
+  const dt = Math.min(.05, Math.max(0, t-last)); last = t;
+  vision += (visionT - vision)*Math.min(1, dt*7);
+  const tgt = hover.active ? [hover.x, hover.z]
+           : (motionNow() ? scanTarget(t) : [-0.33, 0.46]);   // still aim when motion is off
+  const k = Math.min(1, dt*5);
+  aim.x += (tgt[0]-aim.x)*k; aim.z += (tgt[1]-aim.z)*k;
+  gl.uniform2f(U('uRes'), canvas.width, canvas.height);
+  gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
+  gl.uniform1f(U('uVision'), vision); gl.uniform1f(U('uMotion'), motionNow());
+  gl.uniform1f(U('uSput'), sputT0);
+  gl.uniform4f(U('uHover'), aim.x, aim.z, 1, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+let manual = false;
+window.__renderAt = t => { manual = true; frame(t); };
+window.__hover = (on,x,z) => Object.assign(hover,{x:x||0,z:z||0,active:!!on});
+window.__poke = (x,z,t) => poke(x,z,t);
+window.__vision = on => setVision(!!on);
+window.__sound = on => setMuted(!on);
+window.__motion = on => { motionOv = on ? 1 : 0; };   // deterministic reduced-motion override
+window.__lamp = t => { const tt = (typeof t==='number')?t:clock();
+  return { diver: diverPosJS(tt), lampPos: lampPosJS(tt), aim: {x:aim.x, z:aim.z},
+           sputterT0: sputT0, sputter: sputT0>0 ? Math.max(0,Math.min(1,(tt-sputT0)/2.6)) : 0 }; };
+(function loop(){ if(!manual) frame(clock()); requestAnimationFrame(loop); })();
+}catch(e){ const card=document.querySelector('.err');
+  if(card){ card.textContent = 'render error — ' + (e.message||e); card.classList.add('show'); }
+  const m=document.querySelector('.hints'); if(m) m.textContent = 'error: ' + (e.message||e);
+  if(console.error) console.error(e); }
+</script>
+</body>
+</html>
