@@ -4,7 +4,7 @@ An AI agent skill for recreating videos, images, and written references as inter
 
 <a href="docs/media/pixel-chronicles-demo.gif"><img src="docs/media/pixel-chronicles-demo.gif" alt="Animated reel of all ten Pixel Chronicles WebGL examples" width="100%"></a>
 
-[skills.sh](https://skills.sh/puri-adityakumar/pixels-chronicle/pixel-chronicles) · [Install the skill](#installation) · [Browse the examples](#examples) · [MIT License](LICENSE)
+[Live gallery](https://puri-adityakumar.github.io/pixels-chronicle/) · [skills.sh](https://skills.sh/puri-adityakumar/pixels-chronicle/pixel-chronicles) · [Install the skill](#installation) · [MIT License](LICENSE)
 
 ## Overview
 
@@ -28,7 +28,7 @@ Open the resulting HTML in your browser. The example pages offer a fullscreen co
 
 ## Examples
 
-The reel shows all ten [examples](examples/) in gallery order. To play them, open `index.html` from a local checkout, or serve the repository root with `python3 -m http.server 8000` and visit `http://localhost:8000/`. No build step is required.
+The reel shows all ten [examples](examples/) in gallery order. Play them in the [live gallery](https://puri-adityakumar.github.io/pixels-chronicle/) or open `index.html` from a local checkout. No build step is required.
 
 See the [development guide](docs/development.md) for adding examples and using the optional video sampler and browser capture tools.
 
