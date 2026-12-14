@@ -1,97 +1,37 @@
 # Pixel Chronicles
 
-**Turn a video, image, or written idea into interactive WebGL pixel art.**
+An AI agent skill for recreating videos, images, and written references as interactive WebGL pixel art.
 
-![Animated Pixel Chronicles demo showing all ten WebGL scenes, from Jungle Hunt to Blue Hour Run](docs/media/pixel-chronicles-demo.gif)
+<a href="docs/media/pixel-chronicles-demo.gif"><img src="docs/media/pixel-chronicles-demo.gif" alt="Animated reel of all ten Pixel Chronicles WebGL examples" width="100%"></a>
 
-[Install the skill](#install-the-skill) · [Quick start](#quick-start) · [Explore the examples](#example-scenes)
+[Install the skill](#installation) · [Browse the examples](#examples) · [MIT License](LICENSE)
 
 ## Overview
 
-Pixel Chronicles is a skill for AI coding agents. Give the agent a reference
-and it recreates the scene’s shapes, lighting, and motion in WebGL. It writes
-a standalone HTML file you can open in a WebGL-capable browser, offline.
+Pixel Chronicles guides a coding agent to recreate a reference’s composition, lighting, and motion in a standalone HTML file. The result runs offline in a WebGL-capable browser without the source media. The skill also supports reviewing existing scenes with matched screenshots, story beats, and sound cues.
 
-| Give the agent | What to include |
-| --- | --- |
-| **Video clip** | Attach the clip and name the shot or time range. Call out the motion or timing that matters. |
-| **Still image** | Attach the image and say what should move or respond to a tap. |
-| **Written idea** | Describe the setting, focal subject, and one interaction. No media is needed. |
-| **Existing WebGL scene** | Point to the HTML file and say what to improve. The skill can compare matched frames and refine visual clarity, story beats, and sound. |
-
-The agent rebuilds the reference in code. It does not apply a filter to a
-video or embed the source frames. The gallery is a collection of examples,
-not an upload or conversion service.
-
-## Install the skill
-
-Clone the repository with a GitHub account that has access:
+## Installation
 
 ```sh
-git clone https://github.com/puri-adityakumar/pixels-chronicle.git
-cd pixels-chronicle
+npx skills add puri-adityakumar/pixels-chronicle --skill pixel-chronicles
 ```
 
-If you found the skill on a branch other than the default, check out that
-branch before opening the repo in your agent.
+For manual installation, copy the [skill directory](.agents/skills/pixel-chronicles/) into your project’s `.agents/skills/` or `.claude/skills/` directory. Agents without skill discovery can read [SKILL.md](.agents/skills/pixel-chronicles/SKILL.md) directly.
 
-- **Capy and agents that read `.agents/skills`:** Open the repository in
-  your agent. The skill is already in
-  [`.agents/skills/pixel-chronicles/`](.agents/skills/pixel-chronicles/).
-  To use it in another project, copy the entire `pixel-chronicles` folder
-  into that project’s `.agents/skills/` directory, including `scripts/`.
-- **Claude Code:** Copy the same folder into your project’s
-  `.claude/skills/` directory, so it contains
-  `.claude/skills/pixel-chronicles/SKILL.md`.
-- **Other coding agents:** If the agent does not discover skills, ask it to
-  read and follow [SKILL.md](.agents/skills/pixel-chronicles/SKILL.md).
+## Usage
 
-The skill and examples require no package install. The optional video sampler
-uses Python 3, FFmpeg, and `ffprobe`; the optional frame-capture helper uses
-Python 3, Playwright, and Chromium. See [the development guide](docs/development.md)
-for browser setup.
+Attach a reference or describe a scene, then ask your agent to use `pixel-chronicles`. For a video, specify the shot or time range and the motion to preserve.
 
-## Quick start
+> Use Pixel Chronicles to recreate 0:03–0:09 of the attached ferry clip. Preserve the wake’s timing and let a tap switch on the cabin light.
 
-Select `pixel-chronicles` in your agent’s skill picker, or ask the agent to
-use it by name. Attach your reference to the agent and give it a prompt:
+Open the resulting HTML in your browser. The example pages offer a fullscreen control and start with sound muted; use the sound button or press `S` to enable it.
 
-> $pixel-chronicles Recreate the ferry crossing in the attached clip, from
-> 0:03 to 0:09. Keep the timing of the wake. Let me tap to light the cabin.
+## Examples
 
-> $pixel-chronicles A windmill on a hill at sunset. Make the sails turn
-> faster when I move the pointer across the sky.
+The reel shows all ten [examples](examples/) in gallery order. To play them, open `index.html` from a local checkout, or serve the repository root with `python3 -m http.server 8000` and visit `http://localhost:8000/`. No build step is required.
 
-Open the resulting `.html` file in a browser. Use its on-screen hints to
-interact with the scene. If the scene has sound, it starts muted; use the
-sound button or press `S` to turn it on.
+See the [development guide](docs/development.md) for adding examples and using the optional video sampler and browser capture tools.
 
-## Example scenes
+## License
 
-The ten examples use a shared style: chunky pixels, a 16-colour palette, and
-ordered dithering. To play them, open `index.html` from your local checkout,
-or serve the repository with `python3 -m http.server 8000 --bind 127.0.0.1`
-and open `http://127.0.0.1:8000/`. The GIF above is silent; the scenes have
-their own sound controls.
-
-| Example | Try it |
-|---|---|
-| [Jungle Hunt](examples/jungle-hunt/index.html) | Tap the clearing, `V` vision, `R` rain |
-| [Fish Pond](examples/fish-pond/index.html) | Tap the frog to make it dive and resurface |
-| [High Noon Duel](examples/high-noon-duel/index.html) | Tap when the bell rings |
-| [Rain Duel](examples/rain-duel/index.html) | Tap to drop the leaf, `V` focus |
-| [Lighthouse](examples/lighthouse/index.html) | Steer the beam or send an SOS and wait for a reply |
-| [Neon Rooftop](examples/neon-rooftop/index.html) | Tap or press `C` to cycle the colours and tones |
-| [Koi Garden](examples/koi-garden/index.html) | Move to attract the koi, tap to feed them |
-| [The Wreck](examples/the-wreck/index.html) | Dim the lamp to hear the jellyfish reply; `V` for glow |
-| [Old Bones](examples/old-bones/index.html) | Tap the head to drink or the back to stir the birds |
-| [Blue Hour Run](examples/blue-hour-run/index.html) | Move to brighten the sky, tap for a gust |
-
-## Repo layout
-
-- [`.agents/skills/pixel-chronicles/`](.agents/skills/pixel-chronicles/) — the installable skill and its optional video and browser helpers
-- [`examples/`](examples/) — one folder per example, with a standalone `index.html` and its gallery `preview.png`
-- [`index.html`](index.html) — the static gallery; no build step
-- [`docs/development.md`](docs/development.md) — how to add or verify an example
-
-The old scene URLs forward to `examples/`. New links should point directly to the example.
+The skill, source code, and examples are available under the [MIT License](LICENSE). You may use, adapt, and redistribute them, including commercially, provided you retain the copyright and license notice.

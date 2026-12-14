@@ -1,6 +1,7 @@
 ---
 name: pixel-chronicles
 description: Use when turning a video, image, or description into standalone WebGL pixel art, or refining existing pixel scenes with matched screenshots, story beats, and synchronized sound.
+license: MIT
 ---
 
 # Pixel Chronicles

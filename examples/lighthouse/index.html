@@ -12,6 +12,10 @@
     font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
   body { display:grid; place-items:center; }
   .card { width:min(92vw,760px); }
+  .scene-expanded .card { width:min(calc(100vw - 24px),calc((100vh - 128px) * 76 / 60)); }
+  @supports (height: 100dvh) {
+    .scene-expanded .card { width:min(calc(100vw - 24px),calc((100dvh - 128px) * 76 / 60)); }
+  }
   .stage { position:relative; width:100%; aspect-ratio: 760 / 600; cursor:crosshair; }
   canvas { width:100%; height:100%; display:block; image-rendering:pixelated; }
   .meta { display:flex; justify-content:space-between; gap:12px; padding:10px 2px 0; color:var(--muted); }
@@ -38,7 +42,7 @@
     <span><b>Pixel Chronicles</b> — Lighthouse</span>
     <span class="hints">Tap to send SOS. Watch the beam answer.</span>
   </div>
-  <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
+  <div class="btns"><button id="bFullscreen" type="button" aria-pressed="false">Fullscreen</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -1032,6 +1036,29 @@ window.__sound = on => setMuted(!on);
   if(card){ card.textContent = 'render error — ' + (e.message||e); card.classList.add('show'); }
   const m=document.querySelector('.meta .hints'); if(m) m.textContent = 'error: ' + (e.message||e);
   if(console.error) console.error(e); }
+
+{
+  const root = document.documentElement;
+  const toggle = document.getElementById('bFullscreen');
+  function expand(on){
+    root.classList.toggle('scene-expanded',on);
+    toggle.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+    toggle.setAttribute('aria-pressed',String(on));
+    dispatchEvent(new Event('resize'));
+  }
+  document.addEventListener('fullscreenchange', () => expand(document.fullscreenElement === root));
+  toggle.addEventListener('click', async () => {
+    if(document.fullscreenElement === root){ await document.exitFullscreen(); return; }
+    if(root.classList.contains('scene-expanded')){ expand(false); return; }
+    if(document.fullscreenEnabled && root.requestFullscreen){
+      try { await root.requestFullscreen(); return; } catch {}
+    }
+    expand(true);
+  });
+  addEventListener('keydown', e => {
+    if(e.key === 'Escape' && !document.fullscreenElement && root.classList.contains('scene-expanded')) expand(false);
+  });
+}
 </script>
 </body>
 </html>
