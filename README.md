@@ -4,7 +4,7 @@ An AI agent skill for recreating videos, images, and written references as inter
 
 <a href="docs/media/pixel-chronicles-demo.gif"><img src="docs/media/pixel-chronicles-demo.gif" alt="Animated reel of all ten Pixel Chronicles WebGL examples" width="100%"></a>
 
-[Install the skill](#installation) · [Browse the examples](#examples) · [MIT License](LICENSE)
+[skills.sh](https://skills.sh/puri-adityakumar/pixels-chronicle/pixel-chronicles) · [Install the skill](#installation) · [Browse the examples](#examples) · [MIT License](LICENSE)
 
 ## Overview
 
