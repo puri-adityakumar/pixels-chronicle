@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%23f5f0e1'/%3E%3Crect x='1' y='2' width='6' height='2' fill='%2361734c'/%3E%3Crect x='2' y='4' width='4' height='2' fill='%238b8371'/%3E%3Crect x='5' y='1' width='2' height='2' fill='%23c9a05a'/%3E%3C/svg%3E" />
+<title>Pixel Chronicles — Old Bones</title>
+<style>
+  :root { --bg:#f5f0e1; --ink:#2a2d24; --muted:#8b8f82; }
+  * { box-sizing:border-box; margin:0; }
+  html,body { height:100%; background:var(--bg); color:var(--ink);
+    font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  body { display:grid; place-items:center; }
+  .card { width:min(92vw,760px); }
+  .stage { position:relative; width:100%; aspect-ratio: 760 / 600; cursor:crosshair; }
+  canvas { width:100%; height:100%; display:block; image-rendering:pixelated; }
+  .meta { display:flex; justify-content:space-between; gap:12px; padding:10px 2px 0; color:var(--muted); }
+  .meta b { color:var(--ink); font-weight:600; }
+  .btns { display:flex; gap:8px; justify-content:flex-end; padding:8px 2px 0; }
+  .btns button { font:inherit; background:none; border:1px solid var(--muted);
+    color:var(--ink); padding:3px 10px; cursor:pointer; border-radius:3px; }
+  .btns button.on { background:var(--ink); color:var(--bg); }
+  @media (max-width: 560px){
+    .meta { flex-direction:column; gap:2px; }
+    .btns { justify-content:center; flex-wrap:wrap; }
+    .btns button { padding:9px 16px; }
+  }
+  .err { position:absolute; left:12px; right:12px; bottom:12px; background:#2a2012;
+    color:#e8d5a8; border:1px solid #7a6230; padding:10px 14px; font-size:12px;
+    display:none; border-radius:4px; }
+  .err.show { display:block; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
+  <div class="meta">
+    <span><b>Pixel Chronicles</b> — Old Bones</span>
+    <span class="hints">Tap her head to drink or her back to stir the birds.</span>
+  </div>
+  <div class="btns">
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
+  </div>
+</div>
+
+<script>
+try{
+// ---------------------------------------------------------------------------
+// OLD BONES — dawn mist swamp. One fragment shader does everything: per-"big
+// pixel" orthographic raymarch of an SDF swamp (a brontosaurus as big as the
+// frame wading between cypress, reeds, lily pads, a drowned far bank) over an
+// analytic water plane, soft shadows, a mirrored reflection of the giant in
+// the water, then palette quantization with 8x8 ordered (Bayer) dithering and
+// a dithered alpha edge so the mist dissolves into the page.
+//
+// Choreography lives in JS and is streamed to the shader as uniforms:
+//   uNeck[7]  — the neck spline, sampled from a Catmull-Rom through 4 control
+//               points; sweeps slow arcs, dips to drink, leans toward cursor.
+//   uBird[4]  — small birds that perch on her back; parametric take-off /
+//               cruise / landing curves; scatter when she is touched.
+//   uRip[8]   — interaction ripples (drink splash, clicks); foot wakes are
+//               procedural in-shader.
+// Engine adapted from predators-fight.html (raymarch/dither/hooks/palette)
+// and dither-component.html (water plane, ripple rings, JS camera mirror).
+// ---------------------------------------------------------------------------
+const FRAG = `
+precision highp float;
+uniform vec2  uRes;
+uniform float uTime, uPx, uScale, uMotion;
+uniform vec3  uPal[16];
+uniform vec4  uRip[8];    // x, z, startTime, strength
+uniform vec3  uNeck[7];   // neck spline samples (base -> head), JS-computed
+uniform vec4  uBird[4];   // x, y, z, flapAmp (0 perched, 1 flying)
+uniform vec3  uHover;     // x, z, active (cursor on the water)
+uniform vec3  uDrink;     // mouth x, z, drinking
+
+float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*noise(p); p=p*2.03+17.1; a*=.5; } return s; }
+
+float bayer2(vec2 a){ a=floor(a); return fract(a.x*.5 + a.y*a.y*.75); }
+float bayer4(vec2 a){ return bayer2(.5*a)*.25 + bayer2(a); }
+float bayer8(vec2 a){ return bayer4(.5*a)*.25 + bayer2(a); }
+
+float sdBox(vec3 p, vec3 b){ vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.); }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); return length(pa-ba*h)-r; }
+float sdCyl(vec3 p, float r, float h){ vec2 d=abs(vec2(length(p.xz),p.y))-vec2(r,h); return min(max(d.x,d.y),0.)+length(max(d,0.)); }
+float sdEll(vec3 p, vec3 r){ float k0=length(p/r), k1=length(p/(r*r)); return k0*(k0-1.)/k1; }
+vec2 opU(vec2 a, vec2 b){ return a.x<b.x ? a : b; }
+
+const vec3 TARGET = vec3(0.0, 1.55, 0.0);
+
+// --- the old bones: brontosaurus (material 1 hide, 8 eye) -------------------
+vec2 bronto(vec3 p){
+  float br = .015*sin(uTime*.5)*uMotion;                 // breathing
+  vec2 r = vec2(1e5, 0.);
+  r = opU(r, vec2(sdEll(p-vec3(0.,1.52+br,0.), vec3(1.5,.78+br,.74)), 1.));   // body
+  vec3 ql = p; ql.z = abs(ql.z)-.34;                                          // leg pair
+  r = opU(r, vec2(sdCap(ql, vec3( .88,1.25,0.), vec3( .95,.5,0.), .27), 1.)); // thighs
+  r = opU(r, vec2(sdCap(ql, vec3( .95,.55,0.), vec3(1.0,.02,0.), .205), 1.)); // shins
+  r = opU(r, vec2(sdCap(ql, vec3(-.85,1.25,0.), vec3(-.93,.5,0.), .28), 1.));
+  r = opU(r, vec2(sdCap(ql, vec3(-.93,.55,0.), vec3(-.99,.02,0.), .21), 1.));
+  r = opU(r, vec2(sdCyl(ql-vec3(1.0,.06,0.), .30, .07), 1.));                 // feet (submerged)
+  r = opU(r, vec2(sdCyl(ql-vec3(-.99,.06,0.), .31, .07), 1.));
+  for(int i=0;i<6;i++){                                                       // neck from the JS spline
+    r = opU(r, vec2(sdCap(p, uNeck[i], uNeck[i+1], mix(.27,.125,float(i)/6.)), 1.));
+  }
+  vec3 hp = uNeck[6];
+  vec3 jaw = normalize(vec3(.86,-.15,.49) + .28*normalize(hp-uNeck[5]));
+  r = opU(r, vec2(sdEll(p-hp,vec3(.24,.205,.21)), 1.));
+  r = opU(r, vec2(sdCap(p, hp+jaw*.10, hp+jaw*.36, .134), 1.));
+  r = opU(r, vec2(length(p-hp-vec3(.045,.058,.198))-.045, 8.));
+  float sw = .07*sin(uTime*.21)*uMotion;                                      // tail sway
+  // tail sweeps down-left then curls toward the viewer: the tip stays on-frame
+  // (the old straight path ran off the left edge fused with the left trunk)
+  r = opU(r, vec2(sdCap(p, vec3(-1.32,1.62,0.), vec3(-1.95+sw,1.12,.05), .27), 1.));
+  r = opU(r, vec2(sdCap(p, vec3(-1.95+sw,1.12,.05), vec3(-2.35+sw*1.6,.72,.28), .16), 1.));
+  r = opU(r, vec2(sdCap(p, vec3(-2.35+sw*1.6,.72,.28), vec3(-2.55+sw*2.1,.52,.48), .06), 1.));
+  return r;
+}
+
+// --- birds on her back (materials: 8 dark, 9 beak) --------------------------
+vec2 bird(vec3 p, vec4 b, float i){
+  vec3 q = p - b.xyz;
+  vec2 r = vec2(1e5, 0.);
+  float fl = b.w;
+  float s = 1.-.18*fl;                                          // smaller with distance
+  r = opU(r, vec2(sdEll(q, vec3(.085,.058,.05)*s), 8.));                      // body
+  r = opU(r, vec2(length(q-vec3(.075,.048,0.)*s)-.038*s, 8.));                // head
+  r = opU(r, vec2(sdCap(q, vec3(.105,.045,0.), vec3(.155,.035,0.), .013*s), 9.)); // beak
+  r = opU(r, vec2(sdCap(q, vec3(-.075,.025,0.), vec3(-.17,.05+.04*fl,0.), .018), 8.)); // tail
+  if(fl>.05){                                                                 // wings only in flight
+    vec3 ql = q; ql.z = abs(ql.z)-.05;
+    float wa = sin(uTime*15.*max(uMotion,.15)+i*2.4)*.8*fl;
+    r = opU(r, vec2(sdCap(ql, vec3(-.02,.035,.02), vec3(.03,.035+wa*.15,.19), .02), 8.));
+  }
+  return r;
+}
+
+// --- scenery: cypress, reeds, pads, far bank --------------------------------
+void cypress(inout vec2 r, vec3 p, vec2 tp, float fi){
+  float hgt = 2.5 + 1.0*hash(vec2(fi,3.));
+  if(fi == 5.) hgt = 1.58;
+  float tr  = .13 + .05*hash(vec2(fi,2.));
+  if(p.y < hgt*1.3){
+    r = opU(r, vec2(sdCyl(p-vec3(tp.x, .32, tp.y), tr*1.55, .34), 3.));       // flared base
+    r = opU(r, vec2(sdCyl(p-vec3(tp.x, hgt*.38, tp.y), tr, hgt*.42), 3.));    // trunk
+    r = opU(r, vec2(sdCyl(p-vec3(tp.x+tr*2.3, .11, tp.y+tr*1.6), .06, .13), 3.)); // cypress knee
+    r = opU(r, vec2(sdCyl(p-vec3(tp.x-tr*2.6, .08, tp.y-tr*1.2), .05, .10), 3.));
+  }
+  if(p.y > hgt*.35){
+    vec3 cp = p - vec3(tp.x, hgt*.62, tp.y);
+    r = opU(r, vec2(sdEll(cp, vec3(.55+.25*hash(vec2(fi,4.)), hgt*.30, .55+.2*hash(vec2(fi,5.)))), 4.));
+    r = opU(r, vec2(sdEll(cp-vec3(.3*hash(vec2(fi,6.))-.15, hgt*.36, .1-.2*hash(vec2(fi,8.))), vec3(.36, hgt*.25, .36)), 4.));
+  }
+  if(p.y > hgt*.28 && p.y < hgt*.72){                                         // hanging moss
+    for(int j=0;j<3;j++){
+      float fj = float(j);
+      vec3 mo = vec3(tp.x+(hash(vec2(fi,fj+11.))-.5)*.75, hgt*.58-fj*.05, tp.y+(hash(vec2(fj,fi+7.))-.5)*.6);
+      mo.x += .05*sin(uTime*.45+fi*2.+fj)*uMotion*(1.-.5*fj);
+      r = opU(r, vec2(sdCap(p, mo, mo-vec3(.04*sin(uTime*.5+fj*2.)*uMotion, .42+.22*hash(vec2(fi,fj)), .01), .012), 5.));
+    }
+  }
+}
+void ghostTree(inout vec2 r, vec3 p, vec2 tp, float fi, float hb){
+  // second, deeper treeline plane: plain trunk + canopy, sunk into extra mist.
+  // hb = height boost: the relocated ghost 1 stands taller than the near treeline
+  // so its pale crown rises above it (pale-behind-dark depth cue)
+  float hgt = 2.3 + .6*hash(vec2(fi,3.)) + hb;
+  if(p.y < hgt*1.1){
+    r = opU(r, vec2(sdCyl(p-vec3(tp.x, hgt*.30, tp.y), .09, hgt*.30), 3.));
+  }
+  if(p.y > hgt*.30){
+    vec3 cp = p - vec3(tp.x, hgt*.62, tp.y);
+    r = opU(r, vec2(sdEll(cp, vec3(.48, hgt*.28, .48)), 4.));
+    r = opU(r, vec2(sdEll(cp-vec3(.1, hgt*.28, .05), vec3(.34, hgt*.22, .34)), 4.));
+  }
+}
+void reedCl(inout vec2 r, vec3 p, vec2 rp, float fi, float hgt){
+  if(p.y < -.02 || p.y > hgt) return;
+  for(int j=0;j<5;j++){
+    float fj = float(j);
+    float a = fj*1.25 + hash(vec2(fi,fj))*3.1;
+    vec2 off = vec2(cos(a), sin(a))*(.04+.12*hash(vec2(fi,fj+9.)));
+    float hh = hgt*(.6+.5*hash(vec2(fi,fj+3.)));
+    float sway = (.07+.05*hash(vec2(fi,fj)))*sin(uTime*.6+fi*2.+fj)*uMotion*(p.y/hgt);
+    vec2 bp = rp+off;
+    r = opU(r, vec2(sdCap(p, vec3(bp.x,0.,bp.y), vec3(bp.x+sway, hh, bp.y+.015*sin(uTime*.5+fj)), .013), 6.));
+    if(hash(vec2(fi,fj+5.))>.45)
+      r = opU(r, vec2(sdEll(p-vec3(bp.x+sway*1.4, hh+.06, bp.y), vec3(.034,.11,.034)), 9.));  // seed head
+  }
+}
+void pad(inout vec2 r, vec3 p, vec2 pp, float s){
+  r = opU(r, vec2(sdEll(p-vec3(pp.x,.035,pp.y), vec3(.30*s,.022,.24*s)), 4.));
+}
+
+vec2 map(vec3 p){
+  vec2 r = vec2(1e5, 0.);
+  r = opU(r, vec2(sdEll(p-vec3(0.,-.18,-2.35), vec3(3.4,.26,.95)), 7.));      // drowned far bank
+  cypress(r, p, vec2(-2.3,-2.45), 0.);                                        // far treeline
+  cypress(r, p, vec2( 0.6,-2.85), 1.);
+  cypress(r, p, vec2(-1.55,-2.35), 2.);
+  cypress(r, p, vec2(-0.9,-3.05), 3.);
+  cypress(r, p, vec2(-2.45,-.35), 4.);                                        // she wades between these
+  cypress(r, p, vec2( 2.86,-.36), 5.);
+  ghostTree(r, p, vec2(.75,-4.1), 10., .35);                                     // tall ghost: crown over far tree 1
+  ghostTree(r, p, vec2(1.69,-4.2), 11., 0.);                                       // deep treeline plane
+  ghostTree(r, p, vec2(2.46,-4.15), 12., 0.);                                      // (set into the canopy gaps)
+  reedCl(r, p, vec2(-1.5,-2.0), 6., .95);                                     // far reeds
+  reedCl(r, p, vec2( 1.2,-2.3), 7., .85);
+  reedCl(r, p, vec2( .68, 1.35), 8., 1.3);                                    // foreground clump, clipping the near-right leg
+  reedCl(r, p, vec2(-2.05,1.5), 9., 1.2);
+  pad(r, p, vec2( 1.75,1.25), 1.0);
+  pad(r, p, vec2(-1.8, 1.55), .8);
+  pad(r, p, vec2( 2.45, .55), .7);
+  r = opU(r, bronto(p));
+  for(int i=0;i<4;i++) r = opU(r, bird(p, uBird[i], float(i)));
+  return r;
+}
+
+vec3 calcN(vec3 p){ vec2 e=vec2(.003,0.);
+  return normalize(vec3(map(p+e.xyy).x-map(p-e.xyy).x, map(p+e.yxy).x-map(p-e.yxy).x, map(p+e.yyx).x-map(p-e.yyx).x)); }
+
+vec2 march(vec3 ro, vec3 rd, float tmax){
+  float t=0.; for(int i=0;i<90;i++){ vec2 h=map(ro+rd*t); if(h.x<.0015) return vec2(t,h.y); t+=h.x; if(t>tmax) break; }
+  return vec2(-1.,0.);
+}
+vec2 marchR(vec3 ro, vec3 rd, float tmax){
+  float t=0.; for(int i=0;i<56;i++){ vec2 h=map(ro+rd*t); if(h.x<.002) return vec2(t,h.y); t+=h.x; if(t>tmax) break; }
+  return vec2(-1.,0.);
+}
+float shadow(vec3 ro, vec3 rd){
+  float s=1., t=.06; for(int i=0;i<22;i++){ float h=map(ro+rd*t).x; s=min(s, 10.*h/t); t+=clamp(h,.06,.35); if(s<.02||t>5.) break; }
+  return clamp(s,0.,1.);
+}
+
+// materials: 1 hide, 3 bark, 4 canopy/pads, 5 moss, 6 reed, 7 mud, 8 bird/eye, 9 amber
+vec3 matCol(float m, vec3 p, vec3 n){
+  if(m<1.5){
+    float k = fbm(vec2(p.x*2.4+p.y*1.2, p.z*2.4-p.y*1.6));
+    vec3 c = mix(vec3(.42,.43,.36), vec3(.55,.545,.45), k);
+    c = mix(c, vec3(.36,.38,.31), smoothstep(.6,.85, fbm(p.xz*3.1+p.y*2.))*.3);
+    float bl = smoothstep(1.15,.85,p.y)*smoothstep(.30,.05,n.y);
+    c = mix(c, vec3(.62,.59,.50), bl*.68);                                    // pale belly: short 2-step band
+    c = mix(c, c*.76, smoothstep(.68,.98,n.y)*.5);                            // darker spine: stepped, not smeared
+    float fleck = noise(vec2(p.x*3.5+p.y*.8,p.z*3.5+p.y*4.2));
+    c *= 1. - .32*smoothstep(.68,.78,fleck)*smoothstep(.22,.65,n.y);
+    c += vec3(.21,.12,.04)*smoothstep(.79,.89,fleck);
+    c = mix(c, vec3(.62,.60,.50), smoothstep(.52,.16,length(p-uNeck[6]))*.75);  // pale face + muzzle + throat
+    return c; }
+  if(m<3.5){ float k=fbm(vec2(p.y*2.2,(p.x+p.z)*3.));
+    vec3 c = mix(vec3(.23,.20,.15), vec3(.34,.30,.22), k);
+    c *= .9+.2*noise(vec2(p.y*9., p.x*2.));
+    return c; }
+  if(m<4.5){ vec3 c = mix(vec3(.13,.19,.11), vec3(.30,.37,.20), noise(p.xz*2.+p.y));
+    c += vec3(.04,.05,.03)*step(.8, noise(p.xz*6.+p.y*3.));
+    return c; }
+  if(m<5.5) return vec3(.36,.40,.30) + .08*noise(vec2(p.y*6., p.x*4.));
+  if(m<6.5) return mix(vec3(.30,.37,.18), vec3(.44,.50,.26), noise(vec2(p.y*3., p.x*2.)));
+  if(m<7.5){ vec3 c = mix(vec3(.30,.25,.17), vec3(.42,.34,.23), fbm(p.xz*2.5));
+    c += vec3(.05,.05,.03)*smoothstep(.12,.0,p.y);
+    return c; }
+  if(m<8.5){                                   // bird: pale breast + throat so it reads
+    vec3 c = vec3(.14,.15,.12);                // as a bird, not a dark speck
+    for(int i=0;i<4;i++){
+      vec3 qb = p - uBird[i].xyz;
+      float brt = smoothstep(.095,.045, length(qb - vec3(.05,-.012,0.)));  // breast
+      float thr = smoothstep(.062,.032, length(qb - vec3(.068,.052,0.))); // throat
+      c = mix(c, vec3(.82,.78,.58), max(brt*.78, thr*.5));
+    }
+    return c; }
+  return vec3(.72,.53,.26);
+}
+
+vec3 L = normalize(vec3(-.6,.38,-.35));       // low dawn sun: left, behind, barely up
+vec3 FWD = normalize(vec3(.18,-.30,-1.));      // view ray (constant: orthographic)
+
+vec4 shadeObj(vec3 p, float m){
+  if(m>7.5 && m<8.5){                                                       // bird eye: 1-px warm glint
+    for(int i=0;i<4;i++){                                                   // (checked first so a bird
+      float s = 1.-.18*uBird[i].w;                                          //  perched near the neck end
+      vec3 be = uBird[i].xyz + vec3(.084,.062,.032)*s;                      //  can't be mis-shaded)
+      float ed = length(p-be);
+      if(ed<.03) return vec4(mix(vec3(.74,.62,.36), vec3(.10,.11,.09), smoothstep(.008,.020, ed)), 1.);
+    }
+  }
+  if(m>8.5){                                                       // amber beak: escape the ambient
+    for(int i=0;i<4;i++){                                          // (raw amber × ambient lands on
+      float s = 1.-.18*uBird[i].w;                                 //  #332a1e = invisible on the ink
+      if(length(p-(uBird[i].xyz+vec3(.128,.041,0.)*s))<.055)       //  body; reed seed heads stay put)
+        return vec4(vec3(.72,.53,.26), 1.);
+    }
+  }
+  if(m>7.5 && m<8.5 && length(p-uNeck[6])<.3){                              // eye: dark, warm glint
+    float gd = length(p-uNeck[6]-vec3(.035,.076,.236));
+    return vec4(mix(vec3(1.,.89,.58), vec3(.08,.09,.08), smoothstep(.012,.023, gd)), 1.);
+  }
+  vec3 n = calcN(p);
+  vec3 c = matCol(m,p,n);
+  float dif = max(dot(n,L),0.) * shadow(p+n*.02, L);
+  if(m>3.5 && m<4.5) dif = dif*.45+.30;   // foliage wrap light: compressed range, no Bayer collar rings
+  c = c*(vec3(.40,.415,.45)+.16*max(n.y,0.)) + c*vec3(1.15,1.0,.78)*dif*.9;  // cool dawn shade, warm sun
+  float rk = (m>3.5 && m<4.5) ? 0. : (m>1.5 && m<3.5 ? .26 : .42);          // sky-dome rim
+  c += vec3(.63,.66,.58) * pow(1.-abs(dot(n,FWD)), 2.2) * clamp(n.y*.5+.55,0.,1.) * rk;
+  if(m < 1.5){
+    float sun = smoothstep(.18,.86,n.y-.5*n.x);
+    c += vec3(.62,.34,.10)*sun*(.26+.74*pow(1.-abs(dot(n,FWD)),2.));
+    c = c*vec3(.85,1.08,1.12) + vec3(.04,.09,.10)*smoothstep(.35,1.45,p.y);
+    c += vec3(.50,.27,.07)*smoothstep(.86,.98,n.y);
+  } else if(m>8.5){
+    c = mix(vec3(.05,.10,.10),vec3(1.,.80,.36),smoothstep(.45,.64,n.y));
+  }
+  c = mix(c, vec3(.94,.73,.42), (1.-smoothstep(-4.1,-1.2,p.z))*.46);               // deep plane: extra aerial fall
+  return vec4(c, 1.);
+}
+
+float blobR(vec2 xz){
+  float a = atan(xz.y, xz.x);
+  vec2 d = vec2(cos(a), sin(a));
+  return 3.35 + .55*(fbm(d*1.5+2.)-.5)*2. + .18*noise(d*4.+uTime*.03);
+}
+
+vec4 shadeWater(vec3 p, vec3 rd){
+  vec2 q = p.xz;
+  float r = length(q);
+  float R = blobR(q);
+  float alpha = smoothstep(R, R-.55, r);
+  alpha = max(alpha, 1.-smoothstep(.42,.82,length(q-vec2(2.86,-.36))));
+  float bank = length((q-vec2(0.,-2.9))/vec2(3.2,2.6));
+  alpha = max(alpha, 1.-smoothstep(.88,1.12,bank));
+  if(alpha < .02) return vec4(vec3(.6,.6,.5), 0.);
+  float wa = uTime*uMotion;
+  vec3 deep = vec3(.30,.335,.26), mid = vec3(.44,.475,.35), sky = vec3(.66,.64,.48);
+  vec3 c = mix(mid, deep, smoothstep(1.2,-1.4,q.y)*.5 + (fbm(q*1.4+vec2(wa*.05,0.))-.5)*.5);
+  c = mix(c, sky, smoothstep(-.6,-2.6,q.y)*.42);                       // far water mirrors the pale sky
+  float st = fbm(vec2(q.x*.9, q.y*3.2) + vec2(wa*.06, -wa*.03));
+  c = mix(c, sky*1.06, smoothstep(.6,.78,st)*.5);                      // long dawn streaks
+  {  // near-left pocket: a deeper pool under the tail sweep — the tail's mirror
+     // and the reed stems were sitting on the SAME mid-sage rungs as the murk
+     // (diagnosed #5c6a50/#4e5c40 shared by reflection band AND surrounding
+     // water); a patchy dark field gives them something to separate against
+    float pk = smoothstep(-1.15,-2.1,q.x) * smoothstep(-.15,.75,q.y);
+    pk *= .35 + .65*smoothstep(.30,.62, fbm(q*1.25+5.3));
+    c = mix(c, deep*.82, pk*.55);
+  }
+  // reflected giant (and treeline): the mirror shows her BELLY (normal fed to
+  // matCol points down), not the spine-shaded back — that is what a water-level
+  // viewer sees, and it keeps the mirrored mass lighter than the deep water
+  vec3 n = normalize(vec3((fbm(q*3.+vec2(wa*.08,0.))-.5)*.058, 1., (fbm(q*3.+7.-vec2(0.,wa*.06))-.5)*.058));
+  vec3 rr = reflect(rd, n);
+  vec2 h = marchR(p+vec3(0.,.02,0.), rr, 5.5);
+  if(h.x>0.){
+    float fr = .55 + .25*smoothstep(-.4,-2.4,p.z);       // mirror strengthens further out
+    c = mix(c, matCol(h.y, p+rr*h.x, vec3(0.,-1.,0.))*.75 + deep*.15, fr);
+  }
+  // sun glint column (sun low over the left far bank)
+  float gl = exp(-pow((q.x+1.55-(q.y+2.)*.12)*.8, 2.));
+  gl *= smoothstep(.4,-2.2,q.y) * (.5+.8*fbm(q*2.5+vec2(wa*.1,0.)));
+  c = mix(c, vec3(.95,.80,.46), clamp(gl,0.,1.)*.85);
+  // interaction ripples
+  float ring = 0., trough = 0.;
+  for(int i=0;i<8;i++){
+    vec4 rp = uRip[i]; float age = uTime - rp.z;
+    if(age>0. && age<3.5 && rp.w>0.){
+      float d = length(q-rp.xy);
+      float sp = .5+.3*rp.w;
+      for(int j=0;j<3;j++){
+        float rj = age*sp - float(j)*.16*(1.+rp.w*.4);
+        if(rj>0.){
+          float dk = exp(-pow((d-rj)*24.,2.)) * (1.-age/3.5) * (1.-float(j)*.3);
+          ring += clamp(rp.w,.4,1.) * dk;
+          trough += .55*dk * exp(-pow((d-rj+.075)*30.,2.));   // dark trough inside each crest
+        }
+      }
+    }
+  }
+  // foot wakes: each foot sends a two-tone ring every ~3s (bright crest + dark trough)
+  for(int i=0;i<4;i++){
+    float fx = i<2 ? .955 : -.96;
+    float fz = (i==0||i==2) ? .34 : -.34;
+    float ph = fract(uTime*uMotion*.33 + float(i)*.29);
+    float d = length(q-vec2(fx,fz));
+    float rr2 = .18 + ph*.55;
+    float wk = exp(-pow((d-rr2)*20.,2.)) * (1.-ph);
+    ring += .62 * wk;
+    trough += .5 * wk * exp(-pow((d-rr2+.08)*30.,2.));
+    float ph2 = fract(ph+.5);                                  // second, younger ringlet
+    float wk2 = exp(-pow((d-(.18+ph2*.55))*24.,2.)) * (1.-ph2) * .45;
+    ring += wk2;
+  }
+  c = mix(c, vec3(.88,.96,.97)*.9+vec3(.1,.06,0.), clamp(ring,0.,1.)*.8);
+  c = mix(c, vec3(.24,.27,.19), clamp(trough,0.,1.)*.7);
+  // submerged legs read as dark shapes just under the surface
+  for(int i=0;i<4;i++){
+    float fx = i<2 ? .955 : -.96;
+    float fz = (i==0||i==2) ? .34 : -.34;
+    float dl = length((q-vec2(fx,fz-.06))*vec2(1.,1.2));
+    float wob = (fbm(q*4.+vec2(wa*.15,0.))-.5)*.14;
+    float shp = smoothstep(.44,.2, dl + wob);
+    c = mix(c, vec3(.22,.25,.19), shp*.6);
+    // lapping line: pale rim right where each leg breaks the surface
+    c = mix(c, vec3(.80,.84,.66), exp(-pow((dl-.47+wob*.5)*22.,2.))*.38*(1.-shp));
+  }
+  // drinking: dimple where her mouth meets the surface — dark meniscus dent
+  // at contact, pale lapping ring just outside it (same language as the legs)
+  if(uDrink.z>.5){
+    float dd = length(q-uDrink.xy);
+    c = mix(c, vec3(.85,.82,.62), exp(-dd*dd*3.)*.35);
+    float wobd = (fbm(q*4.+vec2(wa*.15,0.))-.5)*.08;
+    float de = length((q-uDrink.xy)*vec2(1.,1.15)) + wobd;
+    c = mix(c, vec3(.80,.84,.66), exp(-pow((de-.30)*20.,2.))*.42);
+    c = mix(c, vec3(.23,.26,.19), smoothstep(.22,.08, de)*.6);
+  }
+  // cursor glint
+  if(uHover.z>.5){ float dm = length(q-uHover.xy); c = mix(c, sky, .22*exp(-dm*dm*7.)); }
+  // her shadow lying across the water
+  float sh = shadow(p+vec3(0.,.02,0.), L);
+  c *= .72+.28*sh;
+  float band = noise(vec2(q.x*2.5,q.y*19.+wa*.66));
+  float gold = smoothstep(.65,.84,band)*smoothstep(.2,.8,sh);
+  c = mix(c,vec3(1.,.77,.32),gold*.76);
+  return vec4(c, alpha);
+}
+
+void main(){
+  // pixelate: every fragment inside a uPx x uPx cell computes the cell centre
+  vec2 cell = floor(gl_FragCoord.xy / uPx);
+  vec2 frag = (cell + .5) * uPx;
+  vec2 uv = (frag - .5*uRes) / (.5*uRes.y) * uScale;
+  uv += uMotion * vec2(.05*sin(uTime*.13), .04*sin(uTime*.17+2.));   // slow ambient pan
+
+  vec3 fw = normalize(vec3(.18,-.30,-1.));
+  vec3 rt = normalize(cross(fw, vec3(0.,1.,0.)));
+  vec3 up = cross(rt, fw);
+  vec3 ro = TARGET + rt*uv.x + up*uv.y - fw*20.;
+  vec3 rd = fw;
+
+  float tw = -ro.y/rd.y;               // analytic water plane y=0
+  vec2 h = march(ro, rd, 40.);
+  vec4 col;
+  if(h.x>0. && h.x<tw){
+    col = shadeObj(ro+rd*h.x, h.y);
+  } else {
+    col = shadeWater(ro+rd*tw, rd);
+  }
+  float th = bayer8(cell);
+  if(col.a < th*.98 + .01){ gl_FragColor = vec4(uPal[0],1.); return; }
+
+  vec3 c = clamp(col.rgb,0.,1.);
+  vec3 wp = ro + rd*(h.x>0. && h.x<tw ? h.x : tw);
+
+  {  // splash spray: deterministic specks thrown by the drink splash (the one ripple with strength > 1.5)
+    for(int i=0;i<8;i++){ vec4 rp = uRip[i];
+      if(rp.w>1.5){
+        float age = uTime - rp.z;
+        if(age>0. && age<.75){
+          for(int k=0;k<10;k++){
+            float fk = float(k);
+            float an = fk*1.13 + hash(vec2(fk,7.))*1.2;
+            float spd = .9+.55*hash(vec2(fk,3.));
+            float sy = (1.9+1.3*hash(vec2(fk,9.)))*age - 6.5*age*age;
+            if(sy > 0.){
+              vec3 sp = vec3(rp.x+cos(an)*spd*age, sy, rp.y+sin(an)*spd*age*.7);
+              vec2 uvw = vec2(dot(sp-TARGET,rt), dot(sp-TARGET,up))
+                       - uMotion*vec2(.05*sin(uTime*.13), .04*sin(uTime*.17+2.));
+              float sr = .030+.018*hash(vec2(fk,5.));
+              c = mix(c, vec3(.93,.90,.74), smoothstep(sr, sr*.4, length(uv-uvw))*.9*(1.-age/.75));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  {  // aerial perspective: the far bank drowns in warm mist — but stays a shade
+     // darker than the page so the treeline still reads as silhouette
+    float am = smoothstep(-1.4,-3.1,wp.z);
+    c = mix(c, vec3(.84,.76,.58), am*.55);
+  }
+  {  // ground mist: patchy low fog over the water, thickening far — but damped
+     // over the near water so the reflected giant still reads
+    float hm = smoothstep(1.5,.25,wp.y);
+    float mf = fbm(wp.xz*.9 + vec2(uTime*.045, uTime*.02)*uMotion + 3.7);
+    float mist = hm * smoothstep(.42,.75, mf);
+    mist *= .7+.6*smoothstep(-.5,-2.5,wp.z);
+    mist *= 1.-.45*smoothstep(0.,1.5,wp.z);
+    c = mix(c, vec3(.89,.83,.65), clamp(mist,0.,1.)*.38);
+  }
+  {  // dawn glow: strong warm gradient hugging the horizon behind the left treeline
+     // (far-field only — near geometry is lit by the sun term, not painted by the glow)
+    float g = exp(-pow((uv.x+1.5)*.9, 2.)) * exp(-pow((uv.y+.1)*1.3, 2.));
+    g *= smoothstep(-.4,-1.6,wp.z);
+    c = mix(c, vec3(.96,.79,.44), g*.45);
+    float g2 = exp(-dot(uv-vec2(-.8,.0), uv-vec2(-.8,.0))*.10)*.16;
+    g2 *= smoothstep(-.2,-1.4,wp.z);
+    c = mix(c, vec3(.92,.80,.55), g2);
+  }
+  {  // foreground wisp: a soft band of fog drifting in front of her legs
+    float fw1 = smoothstep(.45,.75, fbm(vec2(uv.x*1.3 - uTime*.05*uMotion, uv.y*.7)+9.1));
+    fw1 *= smoothstep(-2.2,-.6,uv.y)*smoothstep(.4,-.9,uv.y);
+    c = mix(c, vec3(.91,.87,.72), fw1*.3);
+  }
+
+  c = c*vec3(1.04,1.0,.9) + .005;      // gentle warm dawn grade
+  vec3 bg = uPal[0];
+  float d1=1e9, d2=1e9; vec3 c1=bg, c2=bg;
+  for(int i=1;i<16;i++){
+    vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
+    if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
+  }
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
+  gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
+}`;
+
+const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+
+const PALETTE = ['#f5f0e1', // 0 page (warm paper)
+  '#152422','#273f33','#3c6048','#678457',            // ink, dark sage, sage, sage mid
+  '#79895f','#8b8371','#c1a574','#5c6a50',            // sage light, hide grey, hide light, water deep
+  '#7f8c64','#a8813f','#c9a05a','#ffca72',            // water mid, amber dark, amber, pale amber
+  '#efe4c2','#d8cf9b','#332a1e'];
+
+let canvas, gl;
+try {
+init();
+} catch(e){
+  const err = document.querySelector('.err');
+  if(err){ err.textContent = 'render error — ' + (e.message || e); err.classList.add('show'); }
+  if(console && console.error) console.error(e);
+}
+
+function init(){
+const canvas2 = document.getElementById('c');
+canvas = canvas2;
+gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
+if(!gl) throw new Error('WebGL not available in this browser/view');
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog); if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog,'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n + '[0]');
+const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
+gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
+
+const SCALE = 2.72, PX_CSS = 2;
+const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
+let dpr = 1;
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = canvas.getBoundingClientRect();
+  canvas.width = Math.round(r.width*dpr); canvas.height = Math.round(r.height*dpr);
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+addEventListener('resize', resize); resize();
+
+// --- camera maths mirrored in JS so the cursor lands on the water plane
+const TARGET = [0, 1.55, 0];
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x/l); };
+const fw = norm([.18,-.30,-1]);
+const rt = norm([-fw[2], 0, fw[0]]);
+const up = [rt[1]*fw[2]-rt[2]*fw[1], rt[2]*fw[0]-rt[0]*fw[2], rt[0]*fw[1]-rt[1]*fw[0]];
+function toGround(clientX, clientY){
+  const ct = clock();
+  const drift = motion ? [ .05*Math.sin(ct*.13), .04*Math.sin(ct*.17+2) ] : [0,0];   // mirror of the shader pan
+  const r = canvas.getBoundingClientRect();
+  const u = ((clientX - r.left) - r.width/2) / (r.height/2) * SCALE + drift[0];
+  const v = -((clientY - r.top) - r.height/2) / (r.height/2) * SCALE + drift[1];
+  const ro = [0,1,2].map(i => TARGET[i] + rt[i]*u + up[i]*v - fw[i]*20);
+  const t = -ro[1]/fw[1];
+  return [ro[0]+fw[0]*t, ro[2]+fw[2]*t];
+}
+// ortho projection of a world point onto the water plane along the view ray
+function groundProj(x, y, z){
+  const s = -y/fw[1];
+  return [x + fw[0]*s, z + fw[2]*s];
+}
+
+const sstep = (a,b,x) => { x = Math.min(1, Math.max(0, (x-a)/(b-a))); return x*x*(3-2*x); };
+const mixN = (a,b,k) => a+(b-a)*k;
+
+// --- the neck: Catmull-Rom through 4 control points, sampled to uNeck[7] ----
+const drink = { t0: -99 };
+function drinkEnv(t){
+  const a = t - drink.t0;
+  if(a < 0 || a > 6.5) return 0;
+  const p = a/6.5;
+  return sstep(.02,.14,p)*(1-sstep(.62,.8,p));
+}
+const hover = { x:0, z:0, active:false };
+const hs = { x:0, z:0 };                          // smoothed head-lean offset
+function idleHead(w){
+  return { x: 1.96 + .24*Math.sin(w*.13+1.2),
+           y: 3.32 + .26*Math.sin(w*.171+.9),
+           z: .45 + .45*Math.sin(w*.097+.4) };
+}
+function catmull(p0,p1,p2,p3,u){
+  const u2=u*u, u3=u2*u, out=[];
+  for(let i=0;i<3;i++){
+    out.push(.5*(2*p1[i] + (-p0[i]+p2[i])*u
+      + (2*p0[i]-5*p1[i]+4*p2[i]-p3[i])*u2
+      + (-p0[i]+3*p1[i]-3*p2[i]+p3[i])*u3));
+  }
+  return out;
+}
+function neckPoints(t){
+  const env = drinkEnv(t);
+  const w = t*motion;
+  const H = idleHead(w);
+  let hx = H.x, hy = H.y, hz = H.z;
+  const hk = (1-env)*(hover.active ? 1 : 0);
+  hx += hs.x*hk; hz += hs.z*hk;
+  hx = mixN(hx, 2.35, env); hy = mixN(hy, .16, env); hz = mixN(hz, .3, env);
+  const a = t - drink.t0;
+  if(env > .9){ hy += .05*Math.sin(t*2.2); hx += .03*Math.sin(t*1.3); }   // sipping bob
+  const P0=[1.03,1.87,0], P1=[mixN(1.20,1.65,env),2.45,0], P3=[hx,hy,hz];
+  const P2=[mixN(hx-.33,2.18,env), mixN(hy-.14,2.25,env), hz*.45];
+  const pts=[P0,P0,P1,P2,P3,P3], out=[];
+  for(let i=0;i<7;i++){
+    const u = i/6;
+    const seg = Math.min(2, Math.floor(u*3)), tt = u*3-seg;
+    out.push(catmull(pts[seg],pts[seg+1],pts[seg+2],pts[seg+3],tt));
+  }
+  return out;
+}
+function headPos(t){ const p = neckPoints(t); return p[6]; }
+
+// --- birds: perched on her back, parametric scatter / cruise / return -------
+const SLOTS = [[-.85,.22],[-.12,-.18],[.62,.2],[.80,.08]].map(([x,z]) => {
+  const inner = 1-(x/1.5)*(x/1.5)-(z/.74)*(z/.74);
+  return { x, y: 1.52+.78*Math.sqrt(Math.max(0,inner))+.045, z };
+});
+const birds = SLOTS.map((s,i) => ({ slot:s, i, t0:-1, D:0, ph:i*2.1+1 }));
+function birdPerch(b,t){
+  const bob = motion ? .015*Math.sin(t*.5) : 0;                 // ride the breath
+  const hp = ((t/7 + b.i*.37) % 1 + 1) % 1;                     // occasional preen hop
+  const hop = hp < .12 ? Math.sin(hp/.12*Math.PI) : 0;
+  return { p:[b.slot.x+.006*Math.sin(t*1.1+b.ph) + .03*hop, b.slot.y+bob+.004*Math.sin(t*1.7+b.ph*2.) + .075*hop*(motion?1:0), b.slot.z], f:0 };
+}
+function birdCruise(b,a){
+  const ang = b.ph + 5.28 + (a-2.4)*.85;
+  const cx = b.slot.x + .4*Math.cos(b.ph), cz = b.slot.z + .25;
+  return { p:[cx+Math.cos(ang)*1.35, b.slot.y+2.05+.22*Math.sin(a*.9+b.ph), cz+Math.sin(ang)*1.05], f:1 };
+}
+function birdState(b,t){
+  if(b.t0 < 0) return birdPerch(b,t);
+  const a = t - b.t0;
+  if(a < 0 || a > b.D) return birdPerch(b,t);
+  if(a < 2.4){                                                  // spiral take-off
+    const k = a/2.4, ang = b.ph + a*2.2, rad = .18+k*1.1;
+    const cx = b.slot.x + .4*Math.cos(b.ph), cz = b.slot.z + .25;
+    return { p:[cx+Math.cos(ang)*rad, b.slot.y+k*2.05, cz+Math.sin(ang)*rad*.8], f:1 };
+  }
+  if(a < b.D-2.6){                                              // circles above the swamp
+    const c = birdCruise(b,a);
+    c.f = .15+.85*sstep(-.25,.1, Math.sin(a*.55+b.ph));         // flap, glide, flap
+    return c;
+  }
+  const k = sstep(0,1,(a-(b.D-2.6))/2.6);                       // glide back down
+  const c = birdCruise(b, b.D-2.6), pc = birdPerch(b,t).p;
+  return { p:[mixN(c.p[0],pc[0],k), mixN(c.p[1],pc[1],k), mixN(c.p[2],pc[2],k)], f:1-k };
+}
+function scatter(t){
+  birds.forEach((b,i) => { b.t0 = t + i*.12; b.D = 9.5 + i*1.8; });
+  blip('flutter');
+}
+
+// --- ripples -----------------------------------------------------------------
+const ripples = Array.from({length:8}, () => [0,0,-99,0]); let ripIdx = 0;
+function addRipple(x,z,t,s){ ripples[ripIdx] = [x,z,t,s]; ripIdx = (ripIdx+1)%8; }
+
+// --- interactions -------------------------------------------------------------
+function startDrink(t){ drink.t0 = t; }
+function poke(x, z, t, type){
+  t = (t===undefined) ? clock() : t;
+  type = type || 1;
+  if(type === 2){ startDrink(t); return 'drink'; }
+  if(type === 3){ scatter(t); return 'scatter'; }
+  const H = headPos(t), G = groundProj(H[0],H[1],H[2]);
+  if(Math.hypot(x-G[0], z-G[1]) < .7){ startDrink(t); return 'drink'; }
+  if(z < -3.4 && z > -13 && Math.abs(x) < 4.5){ scatter(t); return 'scatter'; }   // the great back
+  addRipple(x,z,t,.85); blip('plop');
+  return 'ripple';
+}
+canvas.addEventListener('pointermove', e => { const [x,z] = toGround(e.clientX,e.clientY); Object.assign(hover,{x,z,active:true}); });
+canvas.addEventListener('pointerleave', () => hover.active = false);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
+  const [x,z] = toGround(e.clientX,e.clientY); poke(x,z,clock(),1); });
+
+// --- tiny synth (no assets; muted by default) ---------------------------------
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.21;
+  const tail = AC.createGain();
+  tail.gain.value = 0.18;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const call = (t + side*.42 + 4) % 4;
+      const bird = Math.sin(tau*(1040*call + 610*call*call));
+      const song = call < .35 ? .014*bird*Math.sin(Math.PI*call/.35)**2 : 0;
+      return song + .052*wind + .024*leaves + chime(t, 8, 1.14, 294, .014);
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
+function blip(kind){
+  if(muted) return;
+  const t = AC.currentTime;
+  if(kind==='plop'){
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+    o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(70,t+.16);
+    g.gain.setValueAtTime(.16,t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.2);
+  } else if(kind==='drink'){
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+    o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(55,t+.5);
+    g.gain.setValueAtTime(.2,t); g.gain.setValueAtTime(.2,t+.3); g.gain.exponentialRampToValueAtTime(.001,t+.6);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.62);
+    setTimeout(()=>blip('lap'), 240); setTimeout(()=>blip('lap'), 520);
+  } else if(kind==='lap'){
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+    o.frequency.setValueAtTime(210,t); o.frequency.exponentialRampToValueAtTime(90,t+.14);
+    g.gain.setValueAtTime(.09,t); g.gain.exponentialRampToValueAtTime(.001,t+.16);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.18);
+  } else if(kind==='flutter'){
+    for(let k=0;k<4;k++){
+      const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
+      const t2 = t + k*.12;
+      o.frequency.setValueAtTime(2300-k*220,t2); o.frequency.exponentialRampToValueAtTime(1500-k*180,t2+.06);
+      g.gain.setValueAtTime(.0001,t2); g.gain.linearRampToValueAtTime(.035,t2+.01); g.gain.exponentialRampToValueAtTime(.001,t2+.11);
+      o.connect(g).connect(effects); o.start(t2); o.stop(t2+.12);
+    }
+  }
+}
+function setMuted(m){
+  const b = document.getElementById('bSound');
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted); });
+const bSound = document.getElementById('bSound');
+if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
+
+// --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
+const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
+let last = 0, simT = 0, splashDone = false, lastHold = -1;
+function frame(t){
+  simT = t;
+  const dt = Math.min(.05, Math.max(0, t-last)); last = t;
+  // hover lean eases toward the cursor
+  const tgt = { x:0, z:0 };
+  if(hover.active && motion){
+    // track the cursor from the HEAD's own position: the ground projection
+    // lands ~8.7 z-units behind it (ortho tilt), which saturated the old lean
+    // forward+inboard for EVERY cursor position — it leaned, never tracked
+    const H = headPos(t);
+    tgt.x = Math.max(-.33, Math.min(.33, (hover.x-H[0])*.09));
+    tgt.z = Math.max(-.33, Math.min(.33, (hover.z-H[2])*.09));
+  }
+  hs.x += (tgt.x-hs.x)*Math.min(1, dt*3.5);
+  hs.z += (tgt.z-hs.z)*Math.min(1, dt*3.5);
+  // drinking: huge splash when her mouth breaks the surface, small laps while she drinks
+  const env = drinkEnv(t), a = t - drink.t0;
+  const NP = neckPoints(t), HP = NP[6];
+  if(env > .95){
+    if(!splashDone){ addRipple(HP[0], HP[2], t, 2.3); blip('drink'); splashDone = true; lastHold = -1; }
+    else {
+      const holdK = Math.floor((a-1.2)/.9);
+      if(holdK > lastHold && env < .999){ addRipple(HP[0]+.04*Math.sin(holdK*7.), HP[2], t, .45); lastHold = holdK; }
+    }
+  } else if(env < .2) splashDone = false;
+  gl.uniform2f(U('uRes'), canvas.width, canvas.height);
+  gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
+  gl.uniform1f(U('uMotion'), motion);
+  gl.uniform4fv(U('uRip'), new Float32Array(ripples.flat()));
+  gl.uniform3fv(U('uNeck'), new Float32Array(NP.flat()));
+  gl.uniform4fv(U('uBird'), new Float32Array(birds.flatMap(b => { const s = birdState(b,t); return [s.p[0],s.p[1],s.p[2],s.f]; })));
+  gl.uniform3f(U('uHover'), hover.x, hover.z, hover.active?1:0);
+  gl.uniform3f(U('uDrink'), HP[0], HP[2], env>.9?1:0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+let manual = false;
+window.__renderAt = t => { manual = true; frame(t); };
+window.__hover = (on,x,z) => Object.assign(hover,{x:x||0,z:z||0,active:!!on});
+window.__poke = (x,z,t,type) => poke(x,z,t,type);
+window.__drink = t => startDrink(t===undefined ? clock() : t);
+window.__scatter = t => scatter(t===undefined ? clock() : t);
+window.__head = (t) => { const H = headPos(t===undefined ? simT : t); const G = groundProj(H[0],H[1],H[2]);
+  return { x:H[0], y:H[1], z:H[2], gx:G[0], gz:G[1] }; };
+window.__birds = () => birds.map(b => { const s = birdState(b, simT); return { x:s.p[0], y:s.p[1], z:s.p[2], flap:s.f }; });
+window.__sound = on => setMuted(!on);
+(function loop(){ if(!manual) frame(clock()); requestAnimationFrame(loop); })();
+}
+}catch(e){ const card=document.querySelector('.err');
+  if(card){ card.textContent = 'render error — ' + (e.message||e); card.classList.add('show'); }
+  const m=document.querySelector('.meta span:last-child'); if(m) m.textContent = 'error: ' + (e.message||e);
+  if(console.error) console.error(e); }
+</script>
+</body>
+</html>

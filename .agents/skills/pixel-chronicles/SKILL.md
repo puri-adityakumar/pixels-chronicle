@@ -47,8 +47,9 @@ with a visible jump; hold the final pose and offer replay instead.
 1. Create a new HTML file containing its CSS, a canvas, inline JavaScript,
    and GLSL. Keep the reference aspect ratio unless directed otherwise.
    If the examples are available in this repository, inspect
-   `scenes/lighthouse-storm.html` for lighting and water, `scenes/arctic-sled.html`
-   for layered movement, or `scenes/koi-garden.html` for pointer interaction.
+   `examples/lighthouse/index.html` for lighting and water,
+   `examples/blue-hour-run/index.html` for layered movement, or
+   `examples/koi-garden/index.html` for pointer interaction.
    Reuse their rendering patterns, not unrelated subjects or controls.
 2. Draw a full-screen triangle or quad in WebGL. In the fragment shader, snap
    screen coordinates to the centre of each logical pixel before computing
@@ -81,7 +82,7 @@ with a visible jump; hold the final pose and offer replay instead.
    in a scratch environment). From the skill directory, for example:
 
    ```sh
-   python3 scripts/capture.py ../../../scenes/lighthouse-storm.html /tmp/harbour-before --times 0 4 5 7 9 12 --poke 4 1.4 1
+   python3 scripts/capture.py ../../../examples/lighthouse/index.html /tmp/harbour-before --times 0 4 5 7 9 12 --poke 4 1.4 1
    ```
 
    `--poke` takes seconds and the scene's **world** X/Z coordinates, not screen

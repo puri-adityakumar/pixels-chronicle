@@ -32,47 +32,24 @@ raymarching** (one fragment shader per scene, per-"big-pixel" cell snapping),
 a **16-colour palette** with **8×8 ordered Bayer dithering** between the two
 nearest palette entries, and dithered-alpha edges dissolving into the page.
 
-Built and refined with ZCode + GLM-5.3 subagents; every refinement pass was
-verified by a headless render harness (real GLSL compile + deterministic frames).
-
-| Scene | File | Interactions |
-|---|---|---|
-| Jungle Hunt | `predators-fight.html` | tap the clearing, `V` vision, `R` rain |
-| Fish Pond | `dither-component.html` | tap the frog to make it dive and resurface |
-| High Noon Duel | `scenes/cowboy-duel.html` | click to draw |
-| Rain Duel | `scenes/samurai-rain.html` | tap to drop the leaf, `V` focus |
-| Lighthouse | `scenes/lighthouse-storm.html` | steer the beam or send an SOS and wait for a reply |
-| Neon Rooftop | `scenes/neon-rain.html` | tap or press `C` to cycle the colours and tones |
-| Koi Garden | `scenes/koi-garden.html` | move to attract the koi, tap to feed them |
-| The Wreck | `scenes/deep-sea.html` | dim the lamp to hear the jellyfish reply; `V` for glow |
-| Old Bones | `scenes/bronto-swamp.html` | tap the head to drink or the back to stir the birds |
-| Blue Hour Run | `scenes/arctic-sled.html` | move to brighten the sky, tap for a gust |
-
-Each scene keeps the same engine contract: `prefers-reduced-motion` gating,
-muted-by-default WebAudio synth, boot error card, favicon, deterministic test
-hooks (`__renderAt`, `__hover`, `__poke`, `__vision`, …).
+| Example | Try it |
+|---|---|
+| [Jungle Hunt](examples/jungle-hunt/index.html) | Tap the clearing, `V` vision, `R` rain |
+| [Fish Pond](examples/fish-pond/index.html) | Tap the frog to make it dive and resurface |
+| [High Noon Duel](examples/high-noon-duel/index.html) | Tap when the bell rings |
+| [Rain Duel](examples/rain-duel/index.html) | Tap to drop the leaf, `V` focus |
+| [Lighthouse](examples/lighthouse/index.html) | Steer the beam or send an SOS and wait for a reply |
+| [Neon Rooftop](examples/neon-rooftop/index.html) | Tap or press `C` to cycle the colours and tones |
+| [Koi Garden](examples/koi-garden/index.html) | Move to attract the koi, tap to feed them |
+| [The Wreck](examples/the-wreck/index.html) | Dim the lamp to hear the jellyfish reply; `V` for glow |
+| [Old Bones](examples/old-bones/index.html) | Tap the head to drink or the back to stir the birds |
+| [Blue Hour Run](examples/blue-hour-run/index.html) | Move to brighten the sky, tap for a gust |
 
 ## Repo layout
 
-- `index.html` — the landing page (dither UI)
-- `predators-fight.html`, `dither-component.html` — the two originals
-- `scenes/*.html` — the eight later scenes
-- `scenes/previews/<id>/*.png` — harness-rendered proof frames
-- `scenes/tools/harness.mjs` — headless render gate (node + headless-gl + pngjs)
-- `scenes/PASSLOG-*.md` — per-scene refinement logs (10 passes for the originals, 25 each for the rest)
+- [`.agents/skills/pixel-chronicles/`](.agents/skills/pixel-chronicles/) — the installable skill and its optional video and browser helpers
+- [`examples/`](examples/) — one folder per example, with a standalone `index.html` and its gallery `preview.png`
+- [`index.html`](index.html) — the static gallery; no build step
+- [`docs/development.md`](docs/development.md) — how to add or verify an example
 
-## Verify a scene locally
-
-For a screenshot pass, see the skill's [review workflow](.agents/skills/pixel-chronicles/SKILL.md#review-pass).
-Its optional Playwright helper captures the canvas at fixed times, with an
-optional tap or reduced motion. Use a new directory for each run:
-
-```sh
-python3 .agents/skills/pixel-chronicles/scripts/capture.py scenes/deep-sea.html /tmp/wreck-frames --times 0 1.5 2 2.5 4 --poke 1 0 0
-```
-
-The optional Node harness expects `gl` and `pngjs` in `/tmp/gltest/node_modules`.
-
-```sh
-node scenes/tools/harness.mjs scenes/koi-garden.html /tmp/frames full
-```
+The old scene URLs forward to `examples/`. New links should point directly to the example.
