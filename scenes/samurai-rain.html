@@ -43,8 +43,8 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">STILLNESS FOCUS</div><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Rain Duel</span><span>hover: spirit glint · click: the strike · V: stillness focus · S: sound</span></div>
-  <div class="btns"><button id="bStill">stillness focus (V)</button><button id="bSound">sound off (S)</button></div>
+  <div class="meta"><span><b>Small plays</b> — Rain Duel</span><span>Tap to start the duel.</span></div>
+  <div class="btns"><button id="bStill">Focus (V)</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -355,7 +355,9 @@ vec3 shadeObj(vec3 p, float m){
   }                                                            // is constant)
   if(m < 6.5){                        // moon-rim so the duelists cut out of the night
     float rim = pow(1. - max(dot(n, normalize(vec3(.64,.384,.64))), 0.), 2.2);
-    c += rim * vec3(.15,.18,.25);
+    c += rim * vec3(.36,.58,.74);
+    if(m > 2.5 && m < 3.5) c = mix(c,vec3(.98,.68,.24),.64+.24*dif);
+    if(m < 2.5) c *= m < 1.5 ? vec3(.52,.62,.75) : vec3(.86,1.22,1.18);
   } else {                            // aerial haze: grove recedes, duel stays crisp
     c = mix(c, vec3(.52,.60,.74), smoothstep(19., 23., gT)*.5);
   }
@@ -503,7 +505,12 @@ void main(){
   vec3 c;
   if(!page){
     c = clamp(col.rgb,0.,1.);
-    c *= vec3(.92,.99,1.14);             // cool night grade before quantizing
+    c *= vec3(.87,1.03,1.11);
+    if(gFig < .5){
+      vec3 lamp = vec3(-1.55,.40,.10) - TARGET;
+      vec2 d = uv+drift-vec2(dot(lamp,rt),dot(lamp,up));
+      c += vec3(1.,.48,.10)*exp(-dot(d,d)*9.)*flicker();
+    }             // cool night grade before quantizing
 
     {  // low mist drifting across the grove floor
       vec3 wp = ro + rd*(h.x>0. && h.x<tw ? h.x : tw);
@@ -522,12 +529,12 @@ void main(){
     // steel rim ring, and a sparse dithered halo just outside the disc
     vec2 muv = uv + drift*.25 - vec2(1.62, 1.66);
     float md = length(muv);
-    float moon = smoothstep(.345, .285, md);
+    float moon = 1.-smoothstep(.32,.37,md);
     if(th < moon*.97){
       float midb = smoothstep(.215, .245, md);   // mid ring starts
       float rim  = smoothstep(.290, .320, md);   // rim ring: the crisp edge
-      vec3 mc = vec3(.945,.955,.968);            // core: one step under the page
-      mc = mix(mc, vec3(.70,.77,.87), midb);
+      vec3 mc = vec3(1.,.83,.52);
+      mc = mix(mc, vec3(.96,.58,.23), midb);
       mc = mix(mc, vec3(.50,.58,.71), rim);
       c = mc;
     } else if(md < .50 && th < smoothstep(.50,.36, md)*.28){
@@ -561,7 +568,7 @@ void main(){
     float st = clamp(n1*.38 + n2*.30 + n3*.40 + n4*.45, 0., 1.);
     float lum = dot(c, vec3(.333));
     vec3 rc = mix(vec3(.80,.88,.96), vec3(.44,.52,.68), smoothstep(.35,.75,lum));
-    c = mix(c, rc, st*(page ? .75 : .70));
+    c = mix(c, rc, st*(page ? .48 : mix(.61,.17,gFig)));
   }
   if(uStrike.w > .5){                    // the strike: ONE frame of arc, drawn as a
     float age = uTime - uStrike.z;       // ray-to-segment glow so it crosses open air
@@ -621,17 +628,18 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; d2c=d1c; d1=d; d1c=pc; } else if(d<d2){ d2=d; d2c=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = d2c - d1c;
+  float mixT = clamp(dot(c - d1c, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? d2c : d1c, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbfbfa', // 0 page
-  '#12161f','#1e2534','#303c52','#48597a',            // indigo darks -> steel
-  '#647a9c','#90a4c0','#dbe5ef','#f7fafc',            // steel lights -> white
+  '#12161f','#1e2534','#243958','#366283',            // indigo darks -> steel
+  '#668fa2','#90a4c0','#dbe5ef','#f7fafc',            // steel lights -> white
   '#152218','#24392a','#3a563c','#5b7b52',            // bamboo greens
-  '#7d6a44','#ab9058','#d6bd8a'];                     // straw hat
+  '#9b4f22','#ea902f','#ffe197'];                     // straw hat
 
 const PALETTE_S = ['#151a22', // 0 page in stillness focus
   '#1a1f27','#232830','#2e343d','#3c434e',            // greys (cool-steeped)
@@ -656,7 +664,7 @@ const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 gl.uniform3fv(U('uPalS'), new Float32Array(PALETTE_S.flatMap(hex)));
 
-const SCALE = 2.35, PX_CSS = 3;
+const SCALE = 2.08, PX_CSS = 3;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -709,17 +717,63 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   const [x,z] = toGround(e.clientX,e.clientY); startStrike(x,z,clock()); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.24;
+  const tail = AC.createGain();
+  tail.gain.value = 0.19;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const rain = .026*air + .041*leaves;
+      const bamboo = chime(t, 4, .57, 392, .017) + chime(t, 8, .94, 587, .012);
+      return rain*(.65+.35*swell) + .044*wind + bamboo;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='plop'){                       // rain splash under a click
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(420,t); o.frequency.exponentialRampToValueAtTime(90,t+.12);
     g.gain.setValueAtTime(.18,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
   } else if(kind==='thunder'){             // rolls in ~1.1s after a flash
     const dur = 2.4;
     const b=AC.createBuffer(1, AC.sampleRate*dur|0, AC.sampleRate), d=b.getChannelData(0);
@@ -730,30 +784,45 @@ function blip(kind){
     f.frequency.setValueAtTime(240,t); f.frequency.exponentialRampToValueAtTime(55,t+2.2);
     const g=AC.createGain(); g.gain.setValueAtTime(.001,t);
     g.gain.exponentialRampToValueAtTime(.5,t+.05); g.gain.exponentialRampToValueAtTime(.001,t+dur);
-    s.connect(f).connect(g).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g).connect(effects); s.start(t);
   } else if(kind==='shing'){               // the strike: metal draw + ring
     const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
     o.frequency.setValueAtTime(1600,t); o.frequency.exponentialRampToValueAtTime(320,t+.09);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.12);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.13);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.13);
     const b=AC.createBuffer(1, AC.sampleRate*.08|0, AC.sampleRate), d=b.getChannelData(0);
     for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2.);
     const s=AC.createBufferSource(); s.buffer=b;
     const f=AC.createBiquadFilter(); f.type='highpass'; f.frequency.value=2800;
     const g2=AC.createGain(); g2.gain.value=.12;
-    s.connect(f).connect(g2).connect(AC.destination); s.start(t);
+    s.connect(f).connect(g2).connect(effects); s.start(t);
   } else if(kind==='focus'){               // stillness focus chime
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(520,t); o.frequency.exponentialRampToValueAtTime(260,t+.25);
     g.gain.setValueAtTime(.07,t); g.gain.exponentialRampToValueAtTime(.001,t+.28);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.3);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.3);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 
-// --- stillness focus (V): desaturated world, the duelists keep their colour
+// --- Focus (V): desaturated world, the duelists keep their colour
 let vision = 0, visionT = 0;
 function setFocus(on){
   visionT = on ? 1 : 0;
@@ -761,7 +830,7 @@ function setFocus(on){
   document.getElementById('bStill').classList.toggle('on', on);
   if(on !== (vision > .5)) blip('focus');
 }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted);
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='v' || e.key==='V') setFocus(visionT < .5); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));

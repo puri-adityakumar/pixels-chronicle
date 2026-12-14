@@ -36,10 +36,10 @@
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta">
     <span><b>Small plays</b> — Old Bones</span>
-    <span class="hints">hover: she watches · click near her head: she drinks · click her back: the birds scatter · S: sound</span>
+    <span class="hints">Tap her head to drink or her back to stir the birds.</span>
   </div>
   <div class="btns">
-    <button id="bSound">sound off (S)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
   </div>
 </div>
 
@@ -106,13 +106,11 @@ vec2 bronto(vec3 p){
   for(int i=0;i<6;i++){                                                       // neck from the JS spline
     r = opU(r, vec2(sdCap(p, uNeck[i], uNeck[i+1], mix(.27,.125,float(i)/6.)), 1.));
   }
-  vec3 tn = normalize(uNeck[6]-uNeck[5]+vec3(1e-4,.0001,0.));
-  vec3 hp = uNeck[6]+tn*.04;                                                  // head leads the spline end
-  r = opU(r, vec2(length(p-hp)-.175, 1.));                                    // skull
-  r = opU(r, vec2(sdCap(p, hp+tn*.12, hp+tn*.40, .082), 1.));                 // snout
-  r = opU(r, vec2(length(p-(hp+tn*.40))-.098, 1.));                           // blunt muzzle bulb
-  vec3 qe = p-hp; qe.z = abs(qe.z)-.098;                                      // eyes
-  r = opU(r, vec2(length(qe-vec3(tn.x*.06,.062,0.))-.030, 8.));
+  vec3 hp = uNeck[6];
+  vec3 jaw = normalize(vec3(.86,-.15,.49) + .28*normalize(hp-uNeck[5]));
+  r = opU(r, vec2(sdEll(p-hp,vec3(.24,.205,.21)), 1.));
+  r = opU(r, vec2(sdCap(p, hp+jaw*.10, hp+jaw*.36, .134), 1.));
+  r = opU(r, vec2(length(p-hp-vec3(.045,.058,.198))-.045, 8.));
   float sw = .07*sin(uTime*.21)*uMotion;                                      // tail sway
   // tail sweeps down-left then curls toward the viewer: the tip stays on-frame
   // (the old straight path ran off the left edge fused with the left trunk)
@@ -143,6 +141,7 @@ vec2 bird(vec3 p, vec4 b, float i){
 // --- scenery: cypress, reeds, pads, far bank --------------------------------
 void cypress(inout vec2 r, vec3 p, vec2 tp, float fi){
   float hgt = 2.5 + 1.0*hash(vec2(fi,3.));
+  if(fi == 5.) hgt = 1.58;
   float tr  = .13 + .05*hash(vec2(fi,2.));
   if(p.y < hgt*1.3){
     r = opU(r, vec2(sdCyl(p-vec3(tp.x, .32, tp.y), tr*1.55, .34), 3.));       // flared base
@@ -201,10 +200,10 @@ vec2 map(vec3 p){
   r = opU(r, vec2(sdEll(p-vec3(0.,-.18,-2.35), vec3(3.4,.26,.95)), 7.));      // drowned far bank
   cypress(r, p, vec2(-2.3,-2.45), 0.);                                        // far treeline
   cypress(r, p, vec2( 0.6,-2.85), 1.);
-  cypress(r, p, vec2( 2.9,-2.30), 2.);
+  cypress(r, p, vec2(-1.55,-2.35), 2.);
   cypress(r, p, vec2(-0.9,-3.05), 3.);
   cypress(r, p, vec2(-2.45,-.35), 4.);                                        // she wades between these
-  cypress(r, p, vec2( 2.75,-.45), 5.);
+  cypress(r, p, vec2( 2.86,-.36), 5.);
   ghostTree(r, p, vec2(.75,-4.1), 10., .35);                                     // tall ghost: crown over far tree 1
   ghostTree(r, p, vec2(1.69,-4.2), 11., 0.);                                       // deep treeline plane
   ghostTree(r, p, vec2(2.46,-4.15), 12., 0.);                                      // (set into the canopy gaps)
@@ -245,6 +244,9 @@ vec3 matCol(float m, vec3 p, vec3 n){
     float bl = smoothstep(1.15,.85,p.y)*smoothstep(.30,.05,n.y);
     c = mix(c, vec3(.62,.59,.50), bl*.68);                                    // pale belly: short 2-step band
     c = mix(c, c*.76, smoothstep(.68,.98,n.y)*.5);                            // darker spine: stepped, not smeared
+    float fleck = noise(vec2(p.x*3.5+p.y*.8,p.z*3.5+p.y*4.2));
+    c *= 1. - .32*smoothstep(.68,.78,fleck)*smoothstep(.22,.65,n.y);
+    c += vec3(.21,.12,.04)*smoothstep(.79,.89,fleck);
     c = mix(c, vec3(.62,.60,.50), smoothstep(.52,.16,length(p-uNeck[6]))*.75);  // pale face + muzzle + throat
     return c; }
   if(m<3.5){ float k=fbm(vec2(p.y*2.2,(p.x+p.z)*3.));
@@ -291,10 +293,8 @@ vec4 shadeObj(vec3 p, float m){
     }
   }
   if(m>7.5 && m<8.5 && length(p-uNeck[6])<.3){                              // eye: dark, warm glint
-    vec3 tn2 = normalize(uNeck[6]-uNeck[5]+vec3(1e-4,.0001,0.));
-    vec3 qe2 = p-uNeck[6]-tn2*.04; qe2.z = abs(qe2.z)-.098;
-    float gd = length(qe2 - vec3(tn2.x*.045,.075,.055));
-    return vec4(mix(vec3(.74,.62,.36), vec3(.10,.11,.09), smoothstep(.008,.022, gd)), 1.);
+    float gd = length(p-uNeck[6]-vec3(.035,.076,.236));
+    return vec4(mix(vec3(1.,.89,.58), vec3(.08,.09,.08), smoothstep(.012,.023, gd)), 1.);
   }
   vec3 n = calcN(p);
   vec3 c = matCol(m,p,n);
@@ -303,7 +303,12 @@ vec4 shadeObj(vec3 p, float m){
   c = c*(vec3(.40,.415,.45)+.16*max(n.y,0.)) + c*vec3(1.15,1.0,.78)*dif*.9;  // cool dawn shade, warm sun
   float rk = (m>3.5 && m<4.5) ? 0. : (m>1.5 && m<3.5 ? .26 : .42);          // sky-dome rim
   c += vec3(.63,.66,.58) * pow(1.-abs(dot(n,FWD)), 2.2) * clamp(n.y*.5+.55,0.,1.) * rk;
-  c = mix(c, vec3(.84,.76,.58), smoothstep(-3.0,-4.1,p.z)*.28);               // deep plane: extra aerial fall
+  if(m < 1.5){
+    float sun = smoothstep(.18,.86,n.y-.5*n.x);
+    c += vec3(.62,.34,.10)*sun*(.26+.74*pow(1.-abs(dot(n,FWD)),2.));
+    c *= vec3(.86,1.02,1.1);
+  }
+  c = mix(c, vec3(.94,.73,.42), (1.-smoothstep(-4.1,-1.2,p.z))*.46);               // deep plane: extra aerial fall
   return vec4(c, 1.);
 }
 
@@ -318,6 +323,9 @@ vec4 shadeWater(vec3 p, vec3 rd){
   float r = length(q);
   float R = blobR(q);
   float alpha = smoothstep(R, R-.55, r);
+  alpha = max(alpha, 1.-smoothstep(.42,.82,length(q-vec2(2.86,-.36))));
+  float bank = length((q-vec2(0.,-2.9))/vec2(3.2,2.6));
+  alpha = max(alpha, 1.-smoothstep(.88,1.12,bank));
   if(alpha < .02) return vec4(vec3(.6,.6,.5), 0.);
   float wa = uTime*uMotion;
   vec3 deep = vec3(.30,.335,.26), mid = vec3(.44,.475,.35), sky = vec3(.66,.64,.48);
@@ -406,6 +414,9 @@ vec4 shadeWater(vec3 p, vec3 rd){
   // her shadow lying across the water
   float sh = shadow(p+vec3(0.,.02,0.), L);
   c *= .72+.28*sh;
+  float band = noise(vec2(q.x*2.5,q.y*19.+wa*.66));
+  float gold = smoothstep(.65,.84,band)*smoothstep(.2,.8,sh);
+  c = mix(c,vec3(1.,.77,.32),gold*.76);
   return vec4(c, alpha);
 }
 
@@ -495,16 +506,17 @@ void main(){
     vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#f5f0e1', // 0 page (warm paper)
-  '#20241b','#3a422e','#4e5c40','#61734c',            // ink, dark sage, sage, sage mid
-  '#79895f','#8b8371','#a49b85','#5c6a50',            // sage light, hide grey, hide light, water deep
-  '#7f8c64','#a8813f','#c9a05a','#e0c186',            // water mid, amber dark, amber, pale amber
+  '#152422','#273f33','#3c6048','#678457',            // ink, dark sage, sage, sage mid
+  '#79895f','#8b8371','#c1a574','#5c6a50',            // sage light, hide grey, hide light, water deep
+  '#7f8c64','#a8813f','#c9a05a','#ffca72',            // water mid, amber dark, amber, pale amber
   '#efe4c2','#d8cf9b','#332a1e','#8f9a6a'];           // mist cream, water glint, bark dark, pale sage
 
 let canvas, gl;
@@ -534,7 +546,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.2, PX_CSS = 3;
+const SCALE = 2.72, PX_CSS = 3;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -581,8 +593,8 @@ function drinkEnv(t){
 const hover = { x:0, z:0, active:false };
 const hs = { x:0, z:0 };                          // smoothed head-lean offset
 function idleHead(w){
-  return { x: 1.45 + .70*Math.sin(w*.13+1.2),
-           y: 2.62 + .42*Math.sin(w*.171+.9),
+  return { x: 1.96 + .24*Math.sin(w*.13+1.2),
+           y: 3.32 + .26*Math.sin(w*.171+.9),
            z: .45 + .45*Math.sin(w*.097+.4) };
 }
 function catmull(p0,p1,p2,p3,u){
@@ -604,11 +616,8 @@ function neckPoints(t){
   hx = mixN(hx, 2.35, env); hy = mixN(hy, .16, env); hz = mixN(hz, .3, env);
   const a = t - drink.t0;
   if(env > .9){ hy += .05*Math.sin(t*2.2); hx += .03*Math.sin(t*1.3); }   // sipping bob
-  const P0=[1.22,1.98,0], P1=[1.78,2.58,0], P3=[hx,hy,hz];
-  // when the head swings inboard, the apex control follows it partway so the neck
-  // reads as one continuous arc instead of folding into a fat bar over the shoulder
-  const kin = Math.max(0, Math.min(1, (1.9-hx)/1.1));
-  const P2=[mixN(2.18, hx+.55, kin), mixN(2.92, hy+.35, kin), hz*.35];
+  const P0=[1.03,1.87,0], P1=[mixN(1.20,1.65,env),2.45,0], P3=[hx,hy,hz];
+  const P2=[mixN(hx-.33,2.18,env), mixN(hy-.14,2.25,env), hz*.45];
   const pts=[P0,P0,P1,P2,P3,P3], out=[];
   for(let i=0;i<7;i++){
     const u = i/6;
@@ -683,42 +692,104 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   const [x,z] = toGround(e.clientX,e.clientY); poke(x,z,clock(),1); });
 
 // --- tiny synth (no assets; muted by default) ---------------------------------
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.21;
+  const tail = AC.createGain();
+  tail.gain.value = 0.18;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const call = (t + side*.42 + 4) % 4;
+      const bird = Math.sin(tau*(1040*call + 610*call*call));
+      const song = call < .35 ? .014*bird*Math.sin(Math.PI*call/.35)**2 : 0;
+      return song + .052*wind + .024*leaves + chime(t, 8, 1.14, 294, .014);
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='plop'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(70,t+.16);
     g.gain.setValueAtTime(.16,t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.2);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.2);
   } else if(kind==='drink'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(140,t); o.frequency.exponentialRampToValueAtTime(55,t+.5);
     g.gain.setValueAtTime(.2,t); g.gain.setValueAtTime(.2,t+.3); g.gain.exponentialRampToValueAtTime(.001,t+.6);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.62);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.62);
     setTimeout(()=>blip('lap'), 240); setTimeout(()=>blip('lap'), 520);
   } else if(kind==='lap'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(210,t); o.frequency.exponentialRampToValueAtTime(90,t+.14);
     g.gain.setValueAtTime(.09,t); g.gain.exponentialRampToValueAtTime(.001,t+.16);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.18);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.18);
   } else if(kind==='flutter'){
     for(let k=0;k<4;k++){
       const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
       const t2 = t + k*.09;
       o.frequency.setValueAtTime(2300-k*220,t2); o.frequency.exponentialRampToValueAtTime(1500-k*180,t2+.06);
       g.gain.setValueAtTime(.05,t2); g.gain.exponentialRampToValueAtTime(.001,t2+.08);
-      o.connect(g).connect(AC.destination); o.start(t2); o.stop(t2+.1);
+      o.connect(g).connect(effects); o.start(t2); o.stop(t2+.1);
     }
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted); });
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
 

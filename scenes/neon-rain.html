@@ -36,8 +36,8 @@
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta"><span><b>Small plays</b> — Neon Rooftop</span>
-  <span>hover: umbrella leans · click: rewire the neon · C: signs · S: sound</span></div>
-  <div class="btns"><button id="bSigns">signs: SYNTH (C)</button><button id="bSound">sound off (S)</button></div>
+  <span>Tap to change the neon.</span></div>
+  <div class="btns"><button id="bSigns">Neon: SYNTH (C)</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
 <script>
@@ -343,6 +343,11 @@ vec4 shadeObj(vec3 p, float m, vec3 rd){
   if(m>11.5) return vec4(uNeonA*(.12+.88*blink()), 1.);                              // beacon
   vec3 n = calcN(p);
   vec3 c = matCol(m,p,n);
+  if(m < 1.5){
+    vec2 a = (p.xy-SAX)*vec2(2.,.82);
+    vec2 b = (p.xy-SBX)*vec2(2.,.82);
+    c += .64*(uNeonA*buzzA()*exp(-dot(a,a)) + uNeonB*buzzB()*exp(-dot(b,b)));
+  }
   float dif = max(dot(n,L),0.) * shadow(p+n*.02, L);
   c *= .40 + .70*dif + .15*max(n.y,0.)
      + .10*max(dot(n, normalize(vec3(0.,.25,1.))),0.);   // faint street-side fill so forms read
@@ -375,12 +380,12 @@ vec4 shadeObj(vec3 p, float m, vec3 rd){
     float gA = 1./(1. + dot(dA,dA)*.30), gB = 1./(1. + dot(dB,dB)*.30);
     float face = .35 + .65*max(n.y,0.) + .45*max(dot(n, normalize(vec3(0.,.4,1.))),0.);
     float hot = (m>8.5 && m<9.5) ? 1.6 : 1.;   // wet canopy sheen
-    c += (uNeonA*buzzA()*gA + uNeonB*buzzB()*gB) * .21 * face * hot;
+    c += (uNeonA*buzzA()*gA + uNeonB*buzzB()*gB) * .46 * face * hot;
     if(m>6.5 && m<8.6){                          // figure body: dual neon edges
       float rimF = pow(1.-max(dot(n,-rd),0.), 2.2);
       float sA = clamp(-n.x*1.4+.30, 0., 1.);    // left-facing -> sign A
       float sB = clamp( n.x*1.4+.30, 0., 1.);    // right-facing -> sign B
-      c += (uNeonA*buzzA()*sA + uNeonB*buzzB()*sB) * rimF * .55;
+      c += (uNeonA*buzzA()*sA + uNeonB*buzzB()*sB) * (.11 + rimF*.84);
       if(m>7.5 && m<8.5) c += vec3(1.,.70,.42)*(.10+.28*headlights().y); // warm face
       if(p.y<.34) c += mix(uNeonB,vec3(1.),.2)*buzzB()*.10*(1.-p.y/.34); // trim on boots
     }
@@ -546,6 +551,16 @@ vec4 groundShade(vec3 p, vec3 rd){
     float ft = fract(uTime*uMotion/per + h1*7.);
     float e = pow(max(1.-ft/.14, 0.), 2.) * exp(-dot(fc,fc)*48.);
     c += vec3(.62,.70,.86) * e * (1.-pud) * 1.15; }
+  float broken = noise(vec2(q.x*3.,q.y*27.-uTime*uMotion*.8));
+  vec2 strips = q.x-vec2(SAX.x,SBX.x)+(broken-.5)*.34;
+  vec2 gleam = exp(-strips*strips*5.)*(.24+.76*step(.51,broken));
+  vec2 drop = q*vec2(2.2,2.8);
+  float seed = hash(floor(drop));
+  float age = fract(seed*9. + uTime*uMotion*1.35);
+  float ripple = abs(length(fract(drop)-.5)-age*.42);
+  float arc = (1.-smoothstep(.015,.075,ripple))*step(.57,seed)*(1.-age);
+  c += mix(uNeonA,uNeonB,step(.0,q.x))*arc*(.17+.72*pud);
+  c += (uNeonA*gleam.x*fA + uNeonB*gleam.y*fB)*(.28+.43*pud);
   c = mix(c, vec3(.58,.66,.80), clamp(ring,0.,1.)*.6);
   c = mix(c, vec3(.50,.58,.72), step(.85, noise(q*16. + uTime*3.2*uMotion))*pud*.4);  // rain stipple
   float sh = shadow(p+vec3(0.,.01,0.), L);
@@ -646,7 +661,7 @@ void main(){
   float th = bayer8(cell);
   if(col.a < th*.98 + .01){ gl_FragColor = vec4(bg,1.); return; }
 
-  vec3 c = clamp(col.rgb,0.,1.);
+  vec3 c = clamp(col.rgb*vec3(1.32,1.12,1.46),0.,1.);
   {  // rain: three sheared dash layers (wind blows +x); near layer long + bright,
     // far layers faint; hot cores protected so drops don't hole-punch the tubes
     float rs = uTime*uMotion;
@@ -669,15 +684,16 @@ void main(){
     vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 // palette: fixed night slots 0-8 + 15, neon slots 9-14 rebuilt per scheme
-const BASE_PAL = ['#05060a','#0b0d14','#12151f','#1b2030','#2a3145',
-                  '#3e4760','#59657f','#8b95a8','#d9dee8'];
+const BASE_PAL = ['#05060a','#0b0d14','#141329','#222144','#383461',
+                  '#535780','#59657f','#8b95a8','#d9dee8'];
 const WARM = '#e8e4d8';
 const SCHEMES = [
   { name:'SYNTH',   a:'#ff2f88', b:'#23d6e8' },
@@ -798,32 +814,94 @@ function umbTarget(){
 }
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.17;
+  const tail = AC.createGain();
+  tail.gain.value = 0.24;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const traffic = (.032+.064*swell)*wind;
+      const synth = chime(t, 4, .18, 220, .017) + chime(t, 4, 1.68, 330, .012)
+        + chime(t, 8, 2.18, 494, .014) + chime(t, 8, 6.18, 392, .014);
+      return .014*air + .026*leaves + traffic + synth;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='zap'){                        // rewiring the signs
-    const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
+    const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
     o.frequency.setValueAtTime(660,t); o.frequency.exponentialRampToValueAtTime(170,t+.13);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.15);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
-    const o2=AC.createOscillator(), g2=AC.createGain(); o2.type='sawtooth';
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
+    const o2=AC.createOscillator(), g2=AC.createGain(); o2.type='sine';
     o2.frequency.setValueAtTime(990,t+.05); o2.frequency.exponentialRampToValueAtTime(240,t+.22);
     g2.gain.setValueAtTime(.0001,t); g2.gain.exponentialRampToValueAtTime(.07,t+.06);
     g2.gain.exponentialRampToValueAtTime(.001,t+.24);
-    o2.connect(g2).connect(AC.destination); o2.start(t+.05); o2.stop(t+.26);
+    o2.connect(g2).connect(effects); o2.start(t+.05); o2.stop(t+.26);
   } else if(kind==='plop'){                // splash under a click
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(420,t); o.frequency.exponentialRampToValueAtTime(90,t+.12);
     g.gain.setValueAtTime(.18,t); g.gain.exponentialRampToValueAtTime(.001,t+.14);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.16);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 
 // --- neon colour schemes (click / C rewires the signs) ----------------------
 function setScheme(i){
@@ -834,10 +912,10 @@ function setScheme(i){
   gl.uniform3f(U('uNeonA'), ...hex2f(S.a));
   gl.uniform3f(U('uNeonB'), ...hex2f(S.b));
   const b = document.getElementById('bSigns');
-  if(b) b.textContent = 'signs: ' + S.name + ' (C)';
+  if(b) b.textContent = 'Neon: ' + S.name + ' (C)';
 }
-function cycleScheme(){ setScheme(scheme+1); }
-addEventListener('keydown', e => { if(e.key==='s' || e.key==='S') setMuted(!muted);
+function cycleScheme(){ setScheme(scheme+1); blip('zap'); }
+addEventListener('keydown', e => { if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='c' || e.key==='C') cycleScheme(); });
 const bSound = document.getElementById('bSound');
 if(bSound) bSound.addEventListener('click', () => setMuted(!muted));

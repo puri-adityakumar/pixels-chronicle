@@ -34,10 +34,10 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>hover: koi follow · click: toss feed · F: feed · S: sound</span></div>
+  <div class="meta"><span><b>Small plays</b> — Koi Garden</span><span>Tap the pond to feed the koi.</span></div>
   <div class="btns">
-    <button id="bFeed">toss feed (F)</button>
-    <button id="bSound">sound off (S)</button>
+    <button id="bFeed">Feed koi (F)</button>
+    <button id="bSound" aria-pressed="false">Sound off (S)</button>
   </div>
 </div>
 
@@ -325,9 +325,14 @@ vec3 shadeObj(vec3 p, float m){
   vec3 c = matCol(m,p,n);
   float dif = max(dot(n,L),0.) * shadow(p+n*.015, L);
   float amb = .40 + .18*max(n.y,0.);
+  if(m > 1.5 && m < 2.5) c = mix(vec3(.50,.12,.06),vec3(.92,.30,.12),max(n.y,0.));
+  vec2 foliage = vec2(p.x-p.z, p.y*1.4-.5*(p.x+p.z));
+  if(m > 4.5 && m < 5.5) c *= .85+.32*step(.55,noise(foliage*9.));
   if(m>3.5 && m<4.5){  // blossom: bistable pink/deep-red (the palette has no muted dusty-rose;
     float s = smoothstep(.15,.42,dif);          // a mid tone always falls into the wood/skin band)
-    c *= mix(vec3(.42,.20,.26), vec3(1.0,.92,.94), s) + vec3(.10,.06,.08)*amb; }
+    float cluster = noise(foliage*8.)+.16*s+.09*n.y;
+    c = mix(vec3(.78,.20,.24),vec3(1.,.62,.74),smoothstep(.27,.48,cluster));
+    c = mix(c,vec3(1.,.98,.95),smoothstep(.78,.87,cluster)); }
   else if(m>7.5 && m<8.5){  // tunic: bistable red — any red darker than ~(.62,.19,.15)
     c *= .80 + .25*smoothstep(.1,.5,dif);       // quantizes to wood-brown and the child melts into the rail
   }
@@ -346,7 +351,7 @@ vec4 shadeWater(vec3 p, vec3 rd){
   float pd = pondD(q);
   float n1 = fbm(q*1.5 + vec2(wt*.09, -wt*.05));
   float n2 = fbm(q*3.1 - vec2(wt*.15, wt*.04));
-  vec3 deep = vec3(.16,.34,.30), mid = vec3(.27,.49,.42), lite = vec3(.62,.80,.68);
+  vec3 deep = vec3(.05,.26,.28), mid = vec3(.13,.56,.50), lite = vec3(.62,.80,.68);
   vec3 c = mix(mid, deep, smoothstep(0., 1.5, -pd)*.45 + (n1-.5)*.35);
   float band = fbm(vec2(q.x*.9, q.y*3.2) + vec2(-wt*.06, wt*.04));   // elongated sun bands
   c = mix(c, vec3(.73,.87,.73), smoothstep(.50,.72, band)*.9);       // lifted so bands survive the arch shadow
@@ -518,7 +523,7 @@ vec4 shadeGround(vec3 p){
   float alpha = smoothstep(R-.5, R, r); alpha = 1.-alpha;
   if(alpha < .02) return vec4(vec3(.5,.55,.45), 0.);
   float n1 = fbm(q*.85), n2 = fbm(q*2.3 + 3.1);
-  vec3 c = mix(vec3(.50,.58,.33), vec3(.36,.46,.24), n1*.7 + n2*.3);
+  vec3 c = mix(vec3(.58,.73,.34), vec3(.24,.45,.21), n1*.7 + n2*.3);
   c = mix(c, vec3(.60,.66,.38), smoothstep(.58,.78, fbm(q*1.3+7.))*.5);  // sunlit patches
   c = mix(c, vec3(.28,.37,.20), smoothstep(.55,.75, fbm(q*2.9+13.))*.22);
   // petals settled under the cherry tree (fixed scatter)
@@ -538,6 +543,13 @@ vec4 shadeGround(vec3 p){
   c = mix(c, vec3(.38,.29,.19) + .1*noise(q*7.), (1.-smoothstep(.03,.11,pd))*.8);
   // dry-grass rim at the diorama edge
   c = mix(c, vec3(.62,.58,.38), (1.-smoothstep(0.,.45,R-r))*.4);
+  vec2 patchPos = q*6.;
+  float blossom = hash(floor(patchPos));
+  if(blossom>.9 && pd>.14 && R-r>.28){
+    vec2 petal = abs(fract(patchPos)-.5);
+    float crossShape = min(max(petal.x,petal.y*2.),max(petal.y,petal.x*2.));
+    if(crossShape<.28) c = blossom>.96 ? vec3(1.,.98,.94) : vec3(1.,.63,.77);
+  }
   // petals that landed on the BANK persist here — after the shadow + mud mixes,
   // like the water ones: before them, tree shade and the wet lip quantized every
   // bank landing back to grass (petals blinked out at touchdown)
@@ -591,18 +603,19 @@ void main(){
     vec3 pc = uPal[i]; vec3 dv = c-pc; float d = dot(dv,dv*vec3(.9,1.2,.8));
     if(d<d1){ d2=d1; c2=c1; d1=d; c1=pc; } else if(d<d2){ d2=d; c2=pc; }
   }
-  float mixT = sqrt(d1) / (sqrt(d1)+sqrt(d2)+1e-5);
+  vec3 ramp = c2 - c1;
+  float mixT = clamp(dot(c - c1, ramp) / max(dot(ramp,ramp), 1e-5), 0., .5);
   gl_FragColor = vec4(th < mixT ? c2 : c1, 1.);
 }`;
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
 
 const PALETTE = ['#fbf6ec', // 0 warm page
-  '#2b241d','#5c7a40','#8aa860','#c2d189',            // dark / lawn greens
-  '#3f6b5e','#67998a','#9fc4ab',                      // pond teals
+  '#2b241d','#3b7138','#83ab4b','#c2d189',            // dark / lawn greens
+  '#195e59','#35998b','#9ad6b5',                      // pond teals
   '#7c4f2c','#a97644','#d6a870',                      // bridge wood
-  '#f0efe6','#e08a3c','#c0392b',                      // koi white / orange / red
-  '#f2b4c2','#e8b48c'];                               // petal pink, skin
+  '#f0efe6','#e08a3c','#ca3825',                      // koi white / orange / red
+  '#ff9fb9','#e8b48c'];                               // petal pink, skin
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
@@ -620,7 +633,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.95, PX_CSS = 3;
+const SCALE = 2.43, PX_CSS = 3;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -696,35 +709,97 @@ canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.bu
   const [x,z] = toPond(e.clientX,e.clientY); feedToss(x,z,clock()); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
-let AC = null, muted = true;
+let AC = null, muted = true, mix, effects, sleepTimer;
+function startSound(){
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  mix = AC.createGain();
+  mix.gain.value = 0;
+  const limiter = AC.createDynamicsCompressor();
+  limiter.threshold.value = -15;
+  limiter.ratio.value = 5;
+  mix.connect(limiter).connect(AC.destination);
+  effects = AC.createGain();
+  effects.gain.value = .66;
+  effects.connect(mix);
+  const echo = AC.createDelay();
+  echo.delayTime.value = 0.22;
+  const tail = AC.createGain();
+  tail.gain.value = 0.22;
+  effects.connect(echo).connect(tail).connect(mix);
+
+  const rate = 16000, tau = 2*Math.PI;
+  const bed = AC.createBuffer(2, 16*rate, rate);
+  for(let channel=0; channel<2; channel++){
+    const data = bed.getChannelData(channel);
+    const side = channel ? 1 : -1;
+    let wind = 0, leaves = 0;
+    function chime(t, period, offset, hz, level){
+      const age = (t + period - offset - side*.012) % period;
+      if(age > 2) return 0;
+      const angle = tau*hz*age;
+      return level*Math.min(1,age*60)*Math.exp(-age*3.7)*
+        (Math.sin(angle) + .21*Math.sin(angle*2.01) + .1*Math.sin(angle*3.03));
+    }
+    function sample(t){
+      const phase = tau*t/16;
+      const swell = .5 + .5*Math.sin(phase*3 + .6*Math.sin(phase*2) + side*.23);
+      const air = Math.random()*2-1;
+      wind += .047*(air-wind);
+      leaves += .34*(air-leaves);
+      const stream = .033*leaves + .037*wind;
+      const bells = chime(t, 8, .3, 659, .019) + chime(t, 8, .86, 988, .013)
+        + chime(t, 8, 2.5, 880, .014) + chime(t, 16, 5.2, 494, .017);
+      return stream + bells;
+    }
+    for(let i=0; i<data.length; i++) data[i] = sample(i/rate);
+  }
+  const source = AC.createBufferSource();
+  source.buffer = bed;
+  source.loop = true;
+  source.connect(mix);
+  source.start();
+}
 function blip(kind){
-  if(muted || (!window.AudioContext && !window.webkitAudioContext)) return;
-  AC = AC || new (window.AudioContext || window.webkitAudioContext)();
-  if(AC.state === 'suspended') AC.resume();
+  if(muted) return;
   const t = AC.currentTime;
   if(kind==='toss'){                       // feed tossed: soft pluck + little splash
     const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
     o.frequency.setValueAtTime(640,t); o.frequency.exponentialRampToValueAtTime(240,t+.14);
     g.gain.setValueAtTime(.12,t); g.gain.exponentialRampToValueAtTime(.001,t+.16);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.18);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.18);
     setTimeout(()=>blip('plop'), 260);
   } else if(kind==='plop'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(320,t); o.frequency.exponentialRampToValueAtTime(110,t+.10);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.12);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.14);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.14);
   } else if(kind==='gulp'){                // koi sipping at the surface
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(300,t); o.frequency.exponentialRampToValueAtTime(110,t+.09);
     g.gain.setValueAtTime(.08,t); g.gain.exponentialRampToValueAtTime(.001,t+.11);
-    o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.13);
+    o.connect(g).connect(effects); o.start(t); o.stop(t+.13);
   }
 }
-function setMuted(m){ muted = m;
+function setMuted(m){
   const b = document.getElementById('bSound');
-  if(b){ b.textContent = muted ? 'sound off (S)' : 'sound on (S)'; b.classList.toggle('on', !muted); } }
+  if(muted === m) return;
+  if(!window.AudioContext && !window.webkitAudioContext){
+    b.textContent = 'Audio unavailable';
+    b.disabled = true;
+    return;
+  }
+  if(!AC) startSound();
+  muted = m;
+  clearTimeout(sleepTimer);
+  if(!m) AC.resume();
+  mix.gain.setTargetAtTime(m ? 0 : .87, AC.currentTime, m ? .012 : .045);
+  if(m) sleepTimer = setTimeout(() => AC.suspend(), 2800);
+  b.textContent = m ? 'Sound off (S)' : 'Sound on (S)';
+  b.setAttribute('aria-pressed', String(!m));
+  b.classList.toggle('on', !m);
+}
 addEventListener('keydown', e => {
-  if(e.key==='s' || e.key==='S') setMuted(!muted);
+  if(!e.repeat && !e.ctrlKey && !e.metaKey && e.key.toLowerCase()==='s') setMuted(!muted);
   if(e.key==='f' || e.key==='F') feedToss(mouse.active?mouse.x:.3, mouse.active?mouse.z:.35, clock());
 });
 const bFeed = document.getElementById('bFeed');
