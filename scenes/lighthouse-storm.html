@@ -36,7 +36,7 @@
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
   <div class="meta">
     <span><b>Pixel Chronicles</b> — Lighthouse</span>
-    <span class="hints">Move to guide the beam. Tap for SOS.</span>
+    <span class="hints">Tap to send SOS. Watch the beam answer.</span>
   </div>
   <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
@@ -60,7 +60,7 @@ try{
 const FRAG = `
 precision highp float;
 uniform vec2  uRes;
-uniform float uTime, uPx, uScale, uMotion, uBeamAng, uLantern;
+uniform float uTime, uPx, uScale, uMotion, uBeamAng, uLantern, uReply;
 uniform vec3  uPal[16];
 uniform vec4  uRip[8];   // x, z, startTime, strength
 
@@ -380,6 +380,8 @@ vec4 shadeObj(vec3 p, vec3 rd, float m){
   // body dark, this fresnel rim (biased toward the bolt's side of the sky)
   // carves the hull, cabin, mast and boom out of the glare
   if((m>5.5 && m<7.6) || (m>2.5 && m<3.5 && dot(p.xz-BPOS, p.xz-BPOS) < 2.0)){
+    c += vec3(.12,.25,.31) * (.45 + .55*max(0.,n.y));
+    c += vec3(.68,.31,.08) * smoothstep(.6,1.4,uLantern);
     float edgeK = pow(1.0 - abs(dot(n, vec3(0.667,0.333,0.667))), 2.0);
     float sideK = 0.5 + 0.5*dot(vec3(n.x, 0., n.z), vec3(0.707, 0., -0.707));
     c += vec3(0.62,0.70,0.88) * flashAmt() * edgeK * (0.35+0.75*sideK) * 0.85;
@@ -697,6 +699,11 @@ void main(){
     float hb; vec2 g2; boatSea(hb, g2);
     vec3 BL = vec3(BPOS.x, 0.10 + hb*0.9 + 1.10, BPOS.y);
     vec2 dvB = uv - vec2(dot(BL - TARGET, RT), dot(BL - TARGET, UP));
+    vec2 path = dvL - dvB;
+    float along = clamp(dot(dvL,path)/dot(path,path),0.,1.);
+    float width = .08 + .32*along;
+    float cone = 1. - smoothstep(.38,1.,length(dvL-path*along)/width);
+    c += BEAMC * cone * uReply * (.62-.34*along);
     // vertical smear (tight in x, loose in y): the glow wraps the mast instead
     // of sitting on the scene like a sticker
     c += vec3(1.0,0.74,0.40) * exp(-(dvB.x*dvB.x*16. + dvB.y*dvB.y*7.)) * (0.10 + 0.55*clamp(uLantern,0.,1.3));
@@ -789,7 +796,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 3.15, PX_CSS = 3;
+const SCALE = 3.15, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -838,23 +845,26 @@ function beamLean(t){
 }
 
 // --- boat lantern: nervous base flicker + SOS pattern ------------------------
-const SOS_U = 0.24;
+const SOS_U = 0.16;
+const sosPattern = ['10101','11101110111','10101'].join('000');
+const replyAt = (sosPattern.length+1)*SOS_U;
+const boatBearing = Math.atan2(1.0-LAMPXZ[1], 1.4-LAMPXZ[0]);
 function sosLevel(dt){
-  if(dt < 0 || dt > 6.0) return -1;
-  const seq = [1,1,1, 3,3,3, 1,1,1];               // · · ·   — — —   · · ·
-  let t = 0;
-  for(const len of seq){
-    const on = len*SOS_U;
-    if(dt >= t && dt < t + on) return 1;
-    t += on + SOS_U;
-  }
-  return 0;
+  if(dt < 0 || dt >= sosPattern.length*SOS_U) return -1;
+  const unit = Math.floor(dt/SOS_U);
+  return sosPattern[unit] === '1' ? 1 : 0;
 }
-let sosT0 = -99;
+let sosT0 = -99, answered = true;
+function signal(t){
+  sosT0 = t;
+  answered = false;
+}
 function lanternLevel(t){
   const base = 0.40 + 0.13*Math.sin(t*7.3)*Math.sin(t*13.7 + 1.3);
-  const s = sosLevel(t - sosT0);
-  return Math.min(1.5, base + (s > 0 ? 1.15*s : 0));
+  const age = t - sosT0;
+  const s = sosLevel(age);
+  if(s >= 0) return motion ? .12 + 1.38*s : 1.1;
+  return age >= replyAt && age < replyAt+2 ? 1.1 : base;
 }
 
 const ripples = Array.from({length:8}, () => [0,0,-99,0]); let ripIdx = 0;
@@ -863,7 +873,7 @@ canvas.addEventListener('pointermove', e => { const [x,z] = toSea(e.clientX,e.cl
 canvas.addEventListener('pointerleave', () => beam.hover = false);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
-  const [x,z] = toSea(e.clientX,e.clientY); addRipple(x,z,clock(),0.9); sosT0 = clock(); blip('plop'); });
+  const [x,z] = toSea(e.clientX,e.clientY); addRipple(x,z,clock(),0.9); signal(clock()); blip('plop'); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
 let AC = null, muted = true, mix, effects, sleepTimer;
@@ -978,11 +988,17 @@ function frame(t){
   if(beam.instant){ beam.lean = bl.target; beam.instant = false; }
   else beam.lean += (bl.target - beam.lean) * Math.min(1, dt*4);
   // scheduled life
+  const age = t - sosT0;
+  const reply = age - replyAt;
+  if(!answered && reply >= 0){
+    answered = true;
+    if(reply < 1) blip('horn');
+  }
   if(motion){
     const sc = Math.floor(t/3.2);
     if(t/3.2 - sc >= 0.88 && lastSlamCyc !== sc){ lastSlamCyc = sc; blip('slam'); }
     const hc = Math.floor(t/23);
-    if(t - 23*hc >= 2.0 && lastHornCyc !== hc){ lastHornCyc = hc; blip('horn'); }
+    if(t - 23*hc >= 2.0 && lastHornCyc !== hc){ lastHornCyc = hc; if(age > 8) blip('horn'); }
     const wc = Math.floor(t/2.6);
     if(lastWakeCyc !== wc){ lastWakeCyc = wc;
       const B = boatPose(t);
@@ -993,7 +1009,13 @@ function frame(t){
   gl.uniform2f(U('uRes'), canvas.width, canvas.height);
   gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
   gl.uniform1f(U('uMotion'), motion);
-  gl.uniform1f(U('uBeamAng'), bl.sweep + beam.lean);
+  const angle = bl.sweep + beam.lean;
+  const midpoint = (sosT0 + replyAt + (reply < 1 ? -.5 : 2.5))*.85;
+  const target = boatBearing + 2*Math.PI*Math.round((midpoint-boatBearing)/(2*Math.PI));
+  const lock = Math.max(0, Math.min(1, 1 + reply, 3 - reply));
+  const weight = lock*lock*(3-2*lock);
+  gl.uniform1f(U('uBeamAng'), angle + (target-angle)*weight*motion);
+  gl.uniform1f(U('uReply'), weight*weight);
   gl.uniform1f(U('uLantern'), lanternLevel(t));
   gl.uniform4fv(U('uRip'), new Float32Array(ripples.flat()));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1001,8 +1023,8 @@ function frame(t){
 let manual = false;
 window.__renderAt = t => { manual = true; frame(t); };
 window.__hover = (on,x,z) => { Object.assign(beam,{hover:!!on,hx:x||0,hz:z||0,instant:true}); };
-window.__poke = (x,z,t) => { addRipple(x,z,(t===undefined?clock():t),0.9); sosT0 = (t===undefined?clock():t); };
-window.__sos = t => { sosT0 = (t===undefined?clock():t); };
+window.__poke = (x,z,t=clock()) => { addRipple(x,z,t,0.9); signal(t); };
+window.__sos = (t=clock()) => signal(t);
 window.__boat = t => boatPose(t===undefined?clock():t);
 window.__sound = on => setMuted(!on);
 (function loop(){ if(!manual) frame(clock()); requestAnimationFrame(loop); })();

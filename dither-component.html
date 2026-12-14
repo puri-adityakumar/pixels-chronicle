@@ -33,7 +33,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="err"></div></div>
-  <div class="meta"><span><b>Pixel Chronicles</b> — Fish Pond</span><span>Tap for ripples. Try the lily pad.</span></div>
+  <div class="meta"><span><b>Pixel Chronicles</b> — Fish Pond</span><span>Tap the frog. Wait for it to surface.</span></div>
   <div class="btns"><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
@@ -179,6 +179,7 @@ vec2 frog(vec3 p){
   vec2 hd = p.xz - uFrog.xy;
   vec2 hf = vec2(-.454,.891);              // facing the near corner (toward us)
   vec3 q = vec3(dot(hd,hf), p.y, dot(hd, vec2(-hf.y, hf.x)));
+  q /= 1.23;
   q.y += .12*sub;                          // slips under the pad when plop
   float bl = smoothstep(.0,.06,fract(uTime/4.7))*(1.-smoothstep(.06,.12,fract(uTime/4.7)))*uMotion;
   float br = .006*uMotion*sin(uTime*3.);   // breathing
@@ -311,6 +312,9 @@ vec3 shadeObj(vec3 p, vec3 rd, float m){
   if(m>9.5 && m<10.5) return vec3(1.,.95,.6);   // emissive firefly core
   vec3 n = calcN(p);
   vec3 c = matCol(m,p,n);
+  if(m>14.5 && m<15.5) return mix(vec3(.07,.32,.29),vec3(.20,.60,.42),max(n.y,0.));
+  if(m>16.5 && m<17.5) return mix(vec3(.12,.35,.18),vec3(.70,.87,.32),smoothstep(-.4,.65,n.y));
+  if(m>17.5) return vec3(1.,.87,.43);
   float dif = max(dot(n,L),0.) * shadow(p+n*.01, L);
   float top = .12*max(n.y,0.);
   float rim = 1. - smoothstep(.08,.32,abs(dot(n,rd)));
@@ -329,11 +333,11 @@ vec4 shadeWater(vec3 p, vec3 rd){
   vec3 deep = vec3(.09,.24,.36), mid = vec3(.18,.40,.54), lite = vec3(.62,.78,.85);
   vec3 c = mix(mid, deep, smoothstep(.0,2.5,R-r)*.55 + (n1-.5)*.6);
   float streak = smoothstep(.62,.70, n2*0.6 + n1*0.55);
-  c = mix(c, lite, streak*.75);
+  c = mix(c, lite, streak*.43);
   vec2 ripple = vec2(q.x-q.y,(q.x+q.y)*4.);
   float caustic = noise(ripple*2.2 + n1*3. + uTime*uMotion*.32);
   c += vec3(.04,.14,.10)*smoothstep(.48,.70,caustic);
-  c = mix(c,vec3(.91,1.,1.),smoothstep(.81,.9,caustic)*.75);
+  c = mix(c,vec3(.91,1.,1.),smoothstep(.85,.95,caustic)*.54);
   // fish (dark shapes under the surface)
   for(int i=0;i<4;i++){
     vec4 f = uFish[i];
@@ -471,7 +475,7 @@ const PALETTE = ['#fbfbfa', // 0 page
   '#1b1f2a','#3a4150','#6f7a88','#f2efe8',            // darks / whites
   '#145e76','#2399a5','#68d7cd','#d3ecee',            // water
   '#3b2516','#7a4e2b','#d68d4c','#ffd590',            // wood
-  '#ee4233','#e3a37f','#253f6b'];                     // red, skin, shirt
+  '#ee4233','#b7d955','#253f6b'];
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl', { antialias:false, preserveDrawingBuffer:true });
@@ -489,7 +493,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.75, PX_CSS = 3;
+const SCALE = 2.75, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -524,7 +528,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 // --- frog: sits on the big lily pad; plops under when clicked near ---------
 const PAD = [-0.4, 1.1];
-let frogPlop = -99;
+let frogPlop = -99, submerged = false;
 function frogSub(t){
   const a = t - frogPlop;
   if(a < 0 || a > 3.4) return 0;
@@ -534,12 +538,14 @@ function frogSub(t){
 }
 function plopFrog(t){
   if(frogSub(t) >= .5) return;           // already under
-  frogPlop = t; addRipple(PAD[0],PAD[1],t,1.3); blip('frog');
+  frogPlop = t; submerged = true; addRipple(PAD[0],PAD[1],t,1.3); blip('frog');
+}
+function tapPond(x,z,t=clock()){
+  if(Math.hypot(x-PAD[0], z-PAD[1]) < .55) plopFrog(t);   // near the pad: the frog plops
+  else { addRipple(x,z,t,1); blip('plop'); }
 }
 canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
-  const [x,z] = toWater(e.clientX,e.clientY); const t = clock();
-  if(Math.hypot(x-PAD[0], z-PAD[1]) < .55) plopFrog(t);   // near the pad: the frog plops
-  else { addRipple(x,z,t,1); blip('plop'); } });
+  tapPond(...toWater(e.clientX,e.clientY)); });
 
 // --- tiny synth (no assets, muted by default); created lazily on first gesture
 let AC = null, muted = true, mix, effects, sleepTimer;
@@ -604,6 +610,14 @@ function blip(kind){
     o.frequency.setValueAtTime(260,t); o.frequency.exponentialRampToValueAtTime(70,t+.15);
     g.gain.setValueAtTime(.22,t); g.gain.exponentialRampToValueAtTime(.001,t+.18);
     o.connect(g).connect(effects); o.start(t); o.stop(t+.2);
+  } else if(kind==='surface'){
+    for(const [delay,hz] of [[0,370],[.14,494]]){
+      const o=AC.createOscillator(), g=AC.createGain(), at=t+delay;
+      o.frequency.setValueAtTime(hz*.6,at); o.frequency.exponentialRampToValueAtTime(hz,at+.09);
+      g.gain.setValueAtTime(.0001,at); g.gain.linearRampToValueAtTime(.072,at+.012);
+      g.gain.exponentialRampToValueAtTime(.0001,at+.16);
+      o.connect(g).connect(effects); o.start(at); o.stop(at+.17);
+    }
   } else if(kind==='splash'){              // heron strike
     const b=AC.createBuffer(1, AC.sampleRate*.3|0, AC.sampleRate), d=b.getChannelData(0);
     for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.8);
@@ -671,6 +685,11 @@ function stepFish(t, dt){
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 let last = 0, lastBob = -10, lastSplash = -1;
 function frame(t){
+  if(submerged && t >= frogPlop+2.9){
+    submerged = false;
+    addRipple(PAD[0],PAD[1],frogPlop+2.9,.85);
+    if(t < frogPlop+3.4) blip('surface');
+  }
   const dt = Math.min(.05, Math.max(0, t-last)); last = t;
   if(t - lastBob > 5){ lastBob = Math.floor(t/5)*5; addRipple(1.75, 1.75, lastBob+.55, .9); }
   const hph = (t/14)%1;                          // heron strike sound, once per cycle
@@ -687,9 +706,9 @@ function frame(t){
 }
 let manual = false;
 window.__renderAt = t => { manual = true; frame(t); };
-window.__poke = (x,z,t) => addRipple(x,z,t,1);
+window.__poke = tapPond;
 window.__hover = (on,x,z) => Object.assign(mouse,{x,z,active:on});
-window.__frog = (x,z,t) => { if(typeof x === 'number' && typeof z === 'number'){ PAD[0]=x; PAD[1]=z; } plopFrog(t||clock()); };
+window.__frog = (x,z,t=clock()) => { if(typeof x === 'number' && typeof z === 'number'){ PAD[0]=x; PAD[1]=z; } plopFrog(t); };
 window.__sound = on => setMuted(!on);
 (function loop(){ if(!manual) frame(clock()); requestAnimationFrame(loop); })();
 }catch(e){ const card=document.querySelector('.err');

@@ -47,7 +47,7 @@
   <div class="stage"><canvas id="c"></canvas><div class="hud">PREDATOR VISION</div><div class="err"></div></div>
   <div class="meta">
     <span><b>Pixel Chronicles</b> — Jungle Hunt</span>
-    <span class="hints">Tap the clearing. Try night vision.</span>
+    <span class="hints">Follow the fireflies. Try Vision or Rain.</span>
   </div>
   <div class="btns">
     <button id="bFire">Burst (F)</button>
@@ -571,8 +571,9 @@ void main(){
     float seed = hash(floor(grove));
     float phase = seed*31. + uTime*uMotion;
     vec2 mote = fract(grove)-.5-vec2(sin(phase*.7),cos(phase*.5))*.27;
-    float pulse = smoothstep(-.2,.85,sin(phase*1.4))*step(.78,seed);
-    c += vec3(.91,1.,.35)*pulse*exp(-dot(mote,mote)*105.)*(1.-uVision);
+    float pulse = smoothstep(-.5,.85,sin(phase*1.4))*step(.72,seed);
+    float moteD = dot(mote,mote);
+    c += vec3(1.,.82,.21)*pulse*(1.-uVision)*(.38*exp(-moteD*32.)+1.5*exp(-moteD*130.));
     gHeat = max(gHeat, dap*.22);
   }
   {  // ground mist: patchy low fog drifting across the clearing floor; sunlit where shafts cross
@@ -640,7 +641,7 @@ const PALETTE_V = ['#14081f', // 0 viewfinder dark
   '#2a0f3a','#471457','#6d1a6e','#3c1053',            // deep purples
   '#93206e','#b52a5e','#d43d3f','#e85f22',            // magenta -> red -> orange
   '#f5820b','#faa307','#fbc02d','#ffe066',            // orange -> yellow
-  '#fff3b0','#fffdf0','#ff8f5e','#6d1a6e'];           // hot whites / extra
+  '#fff3b0','#fffdf0','#ff8f5e'];
 
 let canvas, gl;
 try {
@@ -670,7 +671,7 @@ const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 gl.uniform3fv(U('uPalV'), new Float32Array(PALETTE_V.flatMap(hex)));
 
-const SCALE = 2.6, PX_CSS = 3;
+const SCALE = 2.85, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -735,7 +736,7 @@ function fireRifle(x, z, t){
 }
 
 // --- tiny synth (no assets); created lazily on first user gesture
-let AC = null, muted = true, mix, effects, sleepTimer;
+let AC = null, muted = true, mix, effects, sleepTimer, rainGain;
 function startSound(){
   AC = new (window.AudioContext || window.webkitAudioContext)();
   mix = AC.createGain();
@@ -777,6 +778,16 @@ function startSound(){
   source.loop = true;
   source.connect(mix);
   source.start();
+  const drops = AC.createBuffer(1,rate*2,rate);
+  const data = drops.getChannelData(0);
+  for(let i=0;i<data.length;i++) data[i]=(Math.random()*2-1)*.045;
+  const shower = AC.createBufferSource();
+  shower.buffer = drops;
+  shower.loop = true;
+  rainGain = AC.createGain();
+  rainGain.gain.value = rain;
+  shower.connect(rainGain).connect(mix);
+  shower.start();
 }
 function blip(kind){
   if(muted) return;
@@ -829,6 +840,7 @@ function setMuted(m){
 
 let rain = 0;                                            // rain toggle (R)
 function setRain(on){ rain = on?1:0;
+  if(rainGain) rainGain.gain.setTargetAtTime(rain,AC.currentTime,.22);
   document.getElementById('bRain').classList.toggle('on', !!on); }
 
 addEventListener('keydown', e => {

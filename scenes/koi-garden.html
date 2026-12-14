@@ -354,7 +354,7 @@ vec4 shadeWater(vec3 p, vec3 rd){
   vec3 deep = vec3(.05,.26,.28), mid = vec3(.13,.56,.50), lite = vec3(.62,.80,.68);
   vec3 c = mix(mid, deep, smoothstep(0., 1.5, -pd)*.45 + (n1-.5)*.35);
   float band = fbm(vec2(q.x*.9, q.y*3.2) + vec2(-wt*.06, wt*.04));   // elongated sun bands
-  c = mix(c, vec3(.73,.87,.73), smoothstep(.50,.72, band)*.9);       // lifted so bands survive the arch shadow
+  c = mix(c, vec3(.73,.87,.73), smoothstep(.59,.77, band)*.58);
   c = mix(c, vec3(.72,.80,.62), smoothstep(.70,.90, n2)*.32);          // warm sky sheen
   c = mix(c, vec3(.38,.29,.19), smoothstep(-.055, 0., pd)*.42);        // muddy shallows (thin lip)
 
@@ -417,6 +417,7 @@ vec4 shadeWater(vec3 p, vec3 rd){
   vec2 sunW = normalize(vec2(.42,.47));      // sun's footprint on the pond plane
   for(int i=0;i<6;i++){
     vec4 f = uFish[i];
+    f.w *= 1.16;
     vec2 d = q - f.xy; float ca=cos(f.z), sa=sin(f.z);
     d = vec2(ca*d.x + sa*d.y, -sa*d.x + ca*d.y);
     float wig = .045*sin(wt*6. + float(i)*2.1 + d.x*9.);
@@ -481,7 +482,7 @@ vec4 shadeWater(vec3 p, vec3 rd){
     vec3 rc = matCol(h.y, p+rfl*h.x, vec3(0.,1.,0.)) * vec3(1.10,1.00,.88);
     float fade = exp(-h.x*.22) * (.35 + .65*smoothstep(.34,.60, n2));
     fade *= (h.y>2.5 && h.y<3.5) ? .30 : 1.;   // reflected BARK reads as a mud smudge under the tree
-    c = mix(c, rc*.85 + deep*.10 + vec3(.03,.02,.02), .80*fade);
+    c = mix(c, rc*.85 + deep*.10 + vec3(.03,.02,.02), .50*fade);
   }
 
   // soft shadow of the arch and the canopy
@@ -489,9 +490,10 @@ vec4 shadeWater(vec3 p, vec3 rd){
   // koi composite (after the shadow pass, see above)
   c = mix(c, vec3(.08,.17,.15), koiSh*(.30+.20*sh));
   c = mix(c, koiC, koiA);
-  c = mix(c, vec3(.13,.11,.10), koiInk*.95*vis);
+  c = mix(c, vec3(.07,.17,.18), koiInk*.82*vis);
+  c = mix(c, vec3(1.,.99,.87), koiG*.63);
   // sky-lit ripple crests, applied after the shadow pass so arcs stay bright in shade
-  c = mix(c, vec3(.90,.96,.86), clamp(crest,0.,1.)*.85);
+  c = mix(c, vec3(.90,.96,.86), clamp(crest,0.,1.)*(.85-.55*koiA));
   // petals settled on the surface, drifting — after the shadow pass like the
   // crests: floating litter is sky-lit, not water-shaded
   for(int i=0;i<12;i++){
@@ -633,7 +635,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.43, PX_CSS = 3;
+const SCALE = 2.43, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -698,11 +700,12 @@ function clampPond(x, z, m=1.22){
   if(d > m) return [dx/d*m, .25 + dz/d*m];
   return [x,z];
 }
+let landing = null;
 function feedToss(x, z, t){
   [x,z] = clampPond(x,z);
   feeds[feedIdx] = [x,z,t,1]; feedIdx = (feedIdx+1)%4;
   addRipple(x,z,t,.9);
-  addRipple(x,z,t+.3,.5);
+  landing = {x,z,t:t+.3};
   blip('toss');
 }
 canvas.addEventListener('pointerdown', e => { if(e.pointerType==='mouse' && e.button!==0) return;
@@ -767,7 +770,6 @@ function blip(kind){
     o.frequency.setValueAtTime(640,t); o.frequency.exponentialRampToValueAtTime(240,t+.14);
     g.gain.setValueAtTime(.12,t); g.gain.exponentialRampToValueAtTime(.001,t+.16);
     o.connect(g).connect(effects); o.start(t); o.stop(t+.18);
-    setTimeout(()=>blip('plop'), 260);
   } else if(kind==='plop'){
     const o=AC.createOscillator(), g=AC.createGain(); o.type='sine';
     o.frequency.setValueAtTime(320,t); o.frequency.exponentialRampToValueAtTime(110,t+.10);
@@ -819,12 +821,12 @@ const fish = [
 
 function stepFish(t, dt){
   let feed = null;
-  for(const fd of feeds) if(fd[3] && t - fd[2] > .2 && t - fd[2] < 8) feed = fd;
+  for(const fd of feeds) if(fd[3] && t - fd[2] > .2 && t - fd[2] < 8 && (!feed || fd[2] > feed[2])) feed = fd;
   fish.forEach((f,i) => {
     let tx, tz, k;
     if(feed){
-      const ang = i*2.4 + t*.8;
-      const rad = .14 + .07*(i%3);
+      const ang = i*Math.PI/3 + t*.8;
+      const rad = .34 + .10*(i%2);
       tx = feed[0] + Math.cos(ang)*rad; tz = feed[1] + Math.sin(ang)*rad; k = 7;
     } else if(mouse.active){
       const ang = i*1.05 + t*.7;
@@ -888,6 +890,11 @@ function maybeGulp(t){
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
 let last = 0;
 function frame(t){
+  if(landing && t >= landing.t){
+    addRipple(landing.x,landing.z,landing.t,.5);
+    if(t < landing.t+.4) blip('plop');
+    landing = null;
+  }
   const dt = Math.min(.05, Math.max(0, t-last)); last = t;
   stepFish(t, motion ? dt : 0);
   petalState(motion ? t : 0);

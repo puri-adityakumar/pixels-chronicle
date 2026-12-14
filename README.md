@@ -38,13 +38,13 @@ verified by a headless render harness (real GLSL compile + deterministic frames)
 | Scene | File | Interactions |
 |---|---|---|
 | Jungle Hunt | `predators-fight.html` | tap the clearing, `V` vision, `R` rain |
-| Fish Pond | `dither-component.html` | hover fish follow, tap for ripples |
+| Fish Pond | `dither-component.html` | tap the frog to make it dive and resurface |
 | High Noon Duel | `scenes/cowboy-duel.html` | click to draw |
-| Rain Duel | `scenes/samurai-rain.html` | tap to start, `V` focus |
-| Lighthouse | `scenes/lighthouse-storm.html` | move to guide the beam, tap for SOS |
-| Neon Rooftop | `scenes/neon-rain.html` | tap or press `C` to change the signs |
-| Koi Garden | `scenes/koi-garden.html` | hover koi follow, click feeds, dragonfly darter |
-| The Wreck | `scenes/deep-sea.html` | hover steers the lamp, click sputter, `V` biolum |
+| Rain Duel | `scenes/samurai-rain.html` | tap to drop the leaf, `V` focus |
+| Lighthouse | `scenes/lighthouse-storm.html` | steer the beam or send an SOS and wait for a reply |
+| Neon Rooftop | `scenes/neon-rain.html` | tap or press `C` to cycle the colours and tones |
+| Koi Garden | `scenes/koi-garden.html` | move to attract the koi, tap to feed them |
+| The Wreck | `scenes/deep-sea.html` | dim the lamp to hear the jellyfish reply; `V` for glow |
 | Old Bones | `scenes/bronto-swamp.html` | tap the head to drink or the back to stir the birds |
 | Blue Hour Run | `scenes/arctic-sled.html` | move to brighten the sky, tap for a gust |
 
@@ -62,6 +62,14 @@ hooks (`__renderAt`, `__hover`, `__poke`, `__vision`, …).
 - `scenes/PASSLOG-*.md` — per-scene refinement logs (10 passes for the originals, 25 each for the rest)
 
 ## Verify a scene locally
+
+For a screenshot pass, see the skill's [review workflow](.agents/skills/pixel-chronicles/SKILL.md#review-pass).
+Its optional Playwright helper captures the canvas at fixed times, with an
+optional tap or reduced motion. Use a new directory for each run:
+
+```sh
+python3 .agents/skills/pixel-chronicles/scripts/capture.py scenes/deep-sea.html /tmp/wreck-frames --times 0 1.5 2 2.5 4 --poke 1 0 0
+```
 
 The optional Node harness expects `gl` and `pngjs` in `/tmp/gltest/node_modules`.
 

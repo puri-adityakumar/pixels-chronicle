@@ -94,7 +94,7 @@ float buzz(float t, float sd){
   float d  = step(.12, hash(vec2(floor(t*8.5)+sd, 3.1)));                   // dropouts
   float s2 = .82 + .18*step(.4, hash(vec2(floor(t*1.7)+sd*7., 9.7)));       // surge
   float br = .92 + .08*sin(t*.23 + sd*5.);                                  // breathing
-  return b*d*s2*br;
+  return b*mix(.36,1.,d)*s2*br;
 }
 // stutter burst: one ~0.7s window per cyc of rapid 23Hz on/off slicing
 float burst(float t, float sd, float cyc){
@@ -385,7 +385,11 @@ vec4 shadeObj(vec3 p, float m, vec3 rd){
       float rimF = pow(1.-max(dot(n,-rd),0.), 2.2);
       float sA = clamp(-n.x*1.4+.30, 0., 1.);    // left-facing -> sign A
       float sB = clamp( n.x*1.4+.30, 0., 1.);    // right-facing -> sign B
-      c += (uNeonA*buzzA()*sA + uNeonB*buzzB()*sB) * (.11 + rimF*.84);
+      c += (uNeonA*(.18+.82*buzzA())*sA + uNeonB*(.18+.82*buzzB())*sB) * (.16 + rimF*.92);
+      if(m < 7.5){
+        c += vec3(.075,.10,.16) * (.65 + max(n.y,0.));
+        if(abs(p.y-.59)<.032) c = mix(c,uNeonB,.72);
+      }
       if(m>7.5 && m<8.5) c += vec3(1.,.70,.42)*(.10+.28*headlights().y); // warm face
       if(p.y<.34) c += mix(uNeonB,vec3(1.),.2)*buzzB()*.10*(1.-p.y/.34); // trim on boots
     }
@@ -696,10 +700,10 @@ const BASE_PAL = ['#05060a','#0b0d14','#141329','#222144','#383461',
                   '#535780','#59657f','#8b95a8','#d9dee8'];
 const WARM = '#e8e4d8';
 const SCHEMES = [
-  { name:'SYNTH',   a:'#ff2f88', b:'#23d6e8' },
-  { name:'SAKURA',  a:'#ff5470', b:'#ffb347' },
-  { name:'ACID',    a:'#46ffb0', b:'#a06bff' },
-  { name:'SIGNAL',  a:'#ff9a3d', b:'#6fb7ff' },
+  { name:'SYNTH',   a:'#ff2f88', b:'#23d6e8', hz:330 },
+  { name:'SAKURA',  a:'#ff5470', b:'#ffb347', hz:392 },
+  { name:'ACID',    a:'#46ffb0', b:'#a06bff', hz:494 },
+  { name:'SIGNAL',  a:'#ff9a3d', b:'#6fb7ff', hz:587 },
 ];
 const hex2f = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 let scheme = 0;
@@ -732,7 +736,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 setScheme(0);   // builds palette slots 9-14 AND sets uNeonA / uNeonB
 gl.uniform3fv(U('uPal'), palF);
 
-const SCALE = 2.9, PX_CSS = 3;
+const SCALE = 2.9, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -868,12 +872,13 @@ function blip(kind){
   if(muted) return;
   const t = AC.currentTime;
   if(kind==='zap'){                        // rewiring the signs
+    const hz=SCHEMES[scheme].hz;
     const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
-    o.frequency.setValueAtTime(660,t); o.frequency.exponentialRampToValueAtTime(170,t+.13);
+    o.frequency.setValueAtTime(2*hz,t); o.frequency.exponentialRampToValueAtTime(hz,t+.09);
     g.gain.setValueAtTime(.10,t); g.gain.exponentialRampToValueAtTime(.001,t+.15);
     o.connect(g).connect(effects); o.start(t); o.stop(t+.16);
     const o2=AC.createOscillator(), g2=AC.createGain(); o2.type='sine';
-    o2.frequency.setValueAtTime(990,t+.05); o2.frequency.exponentialRampToValueAtTime(240,t+.22);
+    o2.frequency.value=hz*1.5;
     g2.gain.setValueAtTime(.0001,t); g2.gain.exponentialRampToValueAtTime(.07,t+.06);
     g2.gain.exponentialRampToValueAtTime(.001,t+.24);
     o2.connect(g2).connect(effects); o2.start(t+.05); o2.stop(t+.26);

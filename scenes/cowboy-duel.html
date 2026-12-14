@@ -443,7 +443,10 @@ vec4 shadeObj(vec3 p, float m){
     bricks.x += .5*mod(floor(bricks.y),2.);
     c *= .85+.22*hash(floor(bricks));
     c *= .84+.16*step(.09,min(fract(bricks.x),fract(bricks.y)));
+    c = mix(c,vec3(.97,.83,.60),.34+.12*max(0.,n.z));
   }
+  if(m > 7.5 && m < 8.5 && length(p-BELL_C)<.30)
+    c = mix(vec3(.98,.62,.12),vec3(1.,.97,.70),max(n.y,0.));
   float r = length(p.xz - BLOB);                          // far objects melt into the haze
   float R = blobR(p.xz - BLOB);
   float hz = smoothstep(1.6, R - 0.35, r);                // aerial perspective, matches the ground
@@ -548,6 +551,10 @@ void main(){
   c = mix(c, vec3(1.0, 0.98, 0.90), 0.05*uGlare.z);                              // hovering: faint glare lift
   float baf = uTime - uDuel.x;
   if(baf > 0.0){                                                                       // the bell's hot ring:
+    vec3 centre = BELL_C - TARGET;
+    float distanceToBell = length(uv-vec2(dot(centre,rt),dot(centre,up)));
+    float ring = abs(distanceToBell-.13-baf*.83);
+    c = mix(c,vec3(1.,.93,.64),(1.-smoothstep(.012,.048,ring))*exp(-baf*1.8)*uMotion);
     float lift = 0.18*exp(-2.0*baf);                                                   // luminance-gated AND amber:
     c = mix(c, vec3(1.0,0.90,0.64), lift*smoothstep(0.06, 0.30, dot(c, vec3(0.35,0.5,0.15)))); // lifted mid-darks stay on the brown axis (a cool-white lift pushed them into the cactus-olive band)
   }
@@ -587,7 +594,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.7, PX_CSS = 3;
+const SCALE = 2.7, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -689,7 +696,7 @@ function blip(kind){
   if(muted) return;
   const t = AC.currentTime;
   if(kind==='bell'){
-    [[523,.22,2.4],[659,.11,1.9],[784,.06,1.4]].forEach(fd => {
+    [[392,.14,2.4],[784,.08,1.8],[1179,.034,1.2],[2110,.022,.24]].forEach(fd => {
       const o=AC.createOscillator(), g=AC.createGain(); o.type='sine'; o.frequency.value=fd[0];
       g.gain.setValueAtTime(0.001,t); g.gain.exponentialRampToValueAtTime(fd[1],t+.015);
       g.gain.exponentialRampToValueAtTime(0.0008,t+fd[2]);

@@ -50,7 +50,7 @@ try{
 // Above the snow: the showpiece — three aurora curtains rendered as animated
 // gradient fields (fbm-wandered band centres, vertical streak noise, slow hue
 // drift) that quantize through the teal/violet palette ramps with the Bayer
-// weave. The team crosses the frame on a 17s clock (direction + lane per
+// weave. The team crosses the frame on a 10s clock (direction + lane per
 // cycle, all deterministic in-shader), leaves runner-groove track lines that
 // persist ~3 cycles and erode in the wind, and breathes puffs. Click throws a
 // gust of blowing snow from the point + a bark; hover brightens the aurora in
@@ -70,7 +70,7 @@ const float SKYD  = 24.5;                      // rays past this ground distance
 const vec2  WIND  = vec2(.918, -.396);         // blowing direction on the plain (xz, normalized)
 const vec3  HORC  = vec3(.38,.52,.60);         // horizon haze colour (shared ground/sky)
 
-float gRun;                                    // team clock (slowed under reduced motion)
+float gRun;
 
 float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
 float hash1(float n){ return fract(sin(n)*43758.5453); }
@@ -88,23 +88,18 @@ float sdEll(vec3 p, vec3 r){ float k0=length(p/r), k1=length(p/(r*r)); return k0
 float sdSeg2(vec2 p, vec2 a, vec2 b){ vec2 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); return length(pa-ba*h); }
 vec2 opU(vec2 a, vec2 b){ return a.x<b.x ? a : b; }
 
-// --- team choreography (17s cycle; mirrored in JS for __team) ---------------
-// 0..0.62 of the cycle: the team crosses x -6.2 -> 6.2 (direction alternates
-// per cycle; range sized so the full 1.35x-scaled string enters/exits frame)
-// along a lane that drifts zi -> zo; the rest of the cycle it is parked
-// off-frame, still drifting away.
-vec4 teamSled(float t){
-  float cyc = floor(t/17.);
-  float p   = fract(t/17.);
+// --- team choreography (mirrored in JS for __team) -------------------------
+vec3 teamSled(float t){
+  float cyc = floor(t/10.);
+  float pc = fract(t/10.);
   float dir = mod(cyc, 2.) < .5 ? 1. : -1.;
-  float pc  = clamp(p/.62, 0., 1.);
-  float x   = mix(-6.2, 6.2, pc) + max(0., p-.62)*9.;
+  float x = mix(-6.2, 3.6, pc);
   float zi  = 1.25 + 1.55*hash1(cyc*7.31 + 3.7);
   float zo  = 1.25 + 1.55*hash1(cyc*7.31 + 9.2);
-  return vec4(x*dir, mix(zi, zo, pc), dir, step(p, .62));
+  return vec3(x*dir, mix(zi, zo, pc), dir);
 }
 vec4 dogPos(float t, float i){          // x, z, bounce, dir  (i = 0 lead .. 5 wheel)
-  vec4 T = teamSled(t);
+  vec3 T = teamSled(t);
   float xd = T.x + T.z*(0.68 + 0.485*(5.-i));
   float wz = (i < .5 ? 2.2 : 1.)*.05*sin(t*.85 + i*1.71)*uMotion;
   float bo = uMotion*abs(sin(t*9.2 - i*.93))*.024;
@@ -135,7 +130,7 @@ vec2 dogBody(vec3 p, float i){
 }
 
 // --- sled (5 wood, 6 violet tarp) -------------------------------------------
-vec2 sledBody(vec3 p, vec4 T){
+vec2 sledBody(vec3 p, vec3 T){
   vec3 q = p - vec3(T.x, 0., T.y);
   q.x *= T.z;
   q /= 1.35;                                     // team scale-up (runners stay on the snow)
@@ -156,7 +151,7 @@ vec2 sledBody(vec3 p, vec4 T){
 // flared hem), light fur ruff ringing the hood, pale mittens pushed to the bar,
 // whole upper body leaned into the run. Parka is the ONLY bright colour on the
 // team so it separates from the dogs' navy coats in the dither.
-vec2 musherBody(vec3 p, vec4 T){
+vec2 musherBody(vec3 p, vec3 T){
   vec3 q = p - vec3(T.x - T.z*.41, 0., T.y);
   q.x *= T.z;
   q /= 1.35;                                     // team scale-up
@@ -229,8 +224,8 @@ vec2 map(vec3 p){
       }
     }
   }
-  vec4 T = teamSled(gRun);
-  if(T.w > .5 && abs(p.x - T.x) < 3.8 && p.y < 2.0 && p.y > -.05){
+  vec3 T = teamSled(gRun);
+  if(abs(p.x - T.x) < 3.8 && p.y < 2.0 && p.y > -.05){
     for(int i=0;i<6;i++){                           // gangline: sled -> wheel .. lead
       float fi = float(i);
       vec4 Da = dogPos(gRun, fi);
@@ -308,26 +303,27 @@ vec4 shadeObj(vec3 p, float m){
     c = mix(c, vec3(.98,.70,.36), tm*.55);         // lamplight in the entrance mouth
   }
   if(m > 2.5) c += vec3(.10,.36,.39)*smoothstep(.5,.88,n.y);
+  if(m > 6.5 && m < 7.5) c = mix(c, vec3(.98,.23,.36), .88);
+  if(m > 8.5 && m < 9.5) c = mix(vec3(.19,.11,.23),vec3(.91,.21,.27),smoothstep(.18,.36,p.y));
   return vec4(c, 1.);
 }
 
 // --- runner-groove tracks left by past crossings -----------------------------
 void tracks(vec2 q, inout vec3 c){
-  float cyc0 = floor(gRun/17.);
+  float cyc0 = floor(gRun/10.);
   for(int k=0;k<4;k++){
     float cc = cyc0 - float(k);
     if(cc < 0.) break;
-    float t0 = cc*17.;
-    float p = fract(gRun/17.);
-    float len = (k==0) ? clamp(p/.62, 0., 1.) : 1.;
+    float t0 = cc*10.;
+    float len = (k==0) ? fract(gRun/10.) : 1.;
     if(len < .02) continue;
     float zi = 1.25 + 1.55*hash1(cc*7.31+3.7);
     float zo = 1.25 + 1.55*hash1(cc*7.31+9.2);
     float dir = mod(cc,2.)<.5 ? 1. : -1.;
     vec2 A = vec2(-6.2*dir, zi);
-    vec2 B = vec2( 6.2*dir, zo);
+    vec2 B = vec2( 3.6*dir, zo);
     vec2 P = mix(A, B, len);
-    vec2 perp = normalize(vec2(-(zo-zi), 12.4*dir));
+    vec2 perp = normalize(vec2(-(zo-zi), 9.8*dir));
     float age = gRun - t0;
     float fade = 1. - smoothstep(20., 51., age);
     // wind erosion fades old lines in patches (wane); the groove pair stays continuous
@@ -355,8 +351,7 @@ void tracks(vec2 q, inout vec3 c){
 // puts each ball at its true screen position; the tt gate keeps it in front
 // of the ground hit.
 vec3 applyFx(vec3 ro, vec3 rd, float tw, vec3 p, vec3 c){
-  vec4 T = teamSled(gRun);
-  if(T.w > .5 && uMotion > .5){
+  if(uMotion > .5){
     for(int i=0;i<6;i++){                           // breath: each dog puffs on a staggered clock
       float fi = float(i);
       float ph = fract(gRun*.42 + fi*.167);
@@ -571,7 +566,7 @@ vec3 shadeSky(vec2 uv, float horY){
 }
 
 void main(){
-  gRun = uTime * mix(.15, 1., uMotion);
+  gRun = 4.7 + uTime*uMotion;
   // pixelate: every fragment inside a uPx x uPx cell computes the cell centre
   vec2 cell = floor(gl_FragCoord.xy / uPx);
   vec2 frag = (cell + .5) * uPx;
@@ -642,7 +637,7 @@ const U = n => gl.getUniformLocation(prog, n) || gl.getUniformLocation(prog, n +
 const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 
-const SCALE = 2.2, PX_CSS = 3;
+const SCALE = 2.2, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -672,13 +667,13 @@ function toGround(clientX, clientY){
 const fract = x => x - Math.floor(x);
 const hash1 = n => fract(Math.sin(n)*43758.5453);
 function teamSled(t){
-  const cyc = Math.floor(t/17), p = (t/17)%1;
+  const run = 4.7 + t*motion;
+  const cyc = Math.floor(run/10), pc = fract(run/10);
   const dir = (cyc%2) < .5 ? 1 : -1;
-  const pc = Math.min(1, p/.62);
-  const x = (-6.2 + 12.4*pc) + Math.max(0, p-.62)*9;
+  const x = -6.2 + 9.8*pc;
   const zi = 1.25 + 1.55*hash1(cyc*7.31 + 3.7);
   const zo = 1.25 + 1.55*hash1(cyc*7.31 + 9.2);
-  return { x: x*dir, z: zi + (zo-zi)*pc, dir, active: p <= .62 ? 1 : 0 };
+  return { x: x*dir, z: zi + (zo-zi)*pc, dir, active: 1 };
 }
 
 const mouse = { x:0, z:0, active:false };
@@ -745,14 +740,23 @@ function blip(kind){
   const t = AC.currentTime;
   if(kind==='bark'){                       // two husky yips
     const yip = dt => {
-      const o=AC.createOscillator(), g=AC.createGain(); o.type='sawtooth';
+      const o=AC.createOscillator(), g=AC.createGain(); o.type='triangle';
       const t0=t+dt;
       o.frequency.setValueAtTime(640+Math.random()*140,t0);
       o.frequency.exponentialRampToValueAtTime(230,t0+.09);
-      g.gain.setValueAtTime(.13,t0); g.gain.exponentialRampToValueAtTime(.001,t0+.11);
+      g.gain.setValueAtTime(.001,t0); g.gain.linearRampToValueAtTime(.12,t0+.012); g.gain.exponentialRampToValueAtTime(.001,t0+.11);
       o.connect(g).connect(effects); o.start(t0); o.stop(t0+.12);
     };
-    yip(0); yip(.13);
+    yip(0); yip(.21);
+  } else if(kind==='bells'){
+    for(const [delay,hz] of [[0,1175],[.14,1568],[.39,1175]]){
+      const o=AC.createOscillator(), g=AC.createGain(), at=t+delay;
+      o.frequency.value=hz;
+      g.gain.setValueAtTime(.0001,at);
+      g.gain.linearRampToValueAtTime(.032,at+.005);
+      g.gain.exponentialRampToValueAtTime(.0001,at+.32);
+      o.connect(g).connect(effects); o.start(at); o.stop(at+.34);
+    }
   } else if(kind==='wind'){                // blowing-snow whoosh
     const b=AC.createBuffer(1, AC.sampleRate*1.4|0, AC.sampleRate), d=b.getChannelData(0);
     for(let i=0;i<d.length;i++){ const e=i/d.length; d[i]=(Math.random()*2-1)*Math.pow(Math.sin(Math.PI*e),1.5); }
@@ -787,7 +791,13 @@ if(bSound) bSound.addEventListener('click', () => setMuted(!muted));
 
 // --- loop (window.__renderAt(t) lets a headless recorder render deterministic frames)
 const t0 = performance.now(); const clock = () => (performance.now()-t0)/1000;
+let lastPass = -1;
 function frame(t){
+  const pass = Math.floor((t+.5)/10);
+  if(motion && pass !== lastPass && !muted && Math.abs(teamSled(t).x) < 2.2){
+    lastPass = pass;
+    blip('bells');
+  }
   gl.uniform2f(U('uRes'), canvas.width, canvas.height);
   gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
   gl.uniform1f(U('uMotion'), motion);

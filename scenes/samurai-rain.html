@@ -43,7 +43,7 @@
 <body>
 <div class="card">
   <div class="stage"><canvas id="c"></canvas><div class="hud">STILLNESS FOCUS</div><div class="err"></div></div>
-  <div class="meta"><span><b>Pixel Chronicles</b> — Rain Duel</span><span>Tap to start the duel.</span></div>
+  <div class="meta"><span><b>Pixel Chronicles</b> — Rain Duel</span><span>Tap to drop a leaf. Watch it land.</span></div>
   <div class="btns"><button id="bStill">Focus (V)</button><button id="bSound" aria-pressed="false">Sound off (S)</button></div>
 </div>
 
@@ -357,7 +357,11 @@ vec3 shadeObj(vec3 p, float m){
     float rim = pow(1. - max(dot(n, normalize(vec3(.64,.384,.64))), 0.), 2.2);
     c += rim * vec3(.36,.58,.74);
     if(m > 2.5 && m < 3.5) c = mix(c,vec3(.98,.68,.24),.64+.24*dif);
-    if(m < 2.5) c *= m < 1.5 ? vec3(.52,.62,.75) : vec3(.86,1.22,1.18);
+    if(m < 2.5){
+      c *= m < 1.5 ? vec3(.47,.59,.77) : vec3(.94,1.27,1.24);
+      c += vec3(.21,.39,.58)*rim;
+      if(abs(p.y-.49)<.042) c = m < 1.5 ? vec3(.93,.47,.12) : vec3(.11,.18,.26);
+    }
   } else {                            // aerial haze: grove recedes, duel stays crisp
     c = mix(c, vec3(.52,.60,.74), smoothstep(19., 23., gT)*.5);
   }
@@ -516,7 +520,7 @@ void main(){
       vec3 wp = ro + rd*(h.x>0. && h.x<tw ? h.x : tw);
       float hm = smoothstep(.95,.15,wp.y);
       vec2 mp = wp.xz*.75 + vec2(uTime*.04,uTime*.02)*uMotion + 4.2;
-      float mist = hm * smoothstep(.5,.8, fbm(mp));
+      float mist = hm * smoothstep(.5,.8, fbm(mp))*(1.-gFig);
       float r2 = length(wp.xz - vec2(-.18,-.02));
       float Rb = blobR(wp.xz - vec2(-.18,-.02));
       mist *= .5 + .7*smoothstep(Rb-1.8, Rb-.3, r2);
@@ -568,7 +572,7 @@ void main(){
     float st = clamp(n1*.38 + n2*.30 + n3*.40 + n4*.45, 0., 1.);
     float lum = dot(c, vec3(.333));
     vec3 rc = mix(vec3(.80,.88,.96), vec3(.44,.52,.68), smoothstep(.35,.75,lum));
-    c = mix(c, rc, st*(page ? .48 : mix(.61,.17,gFig)));
+    c = mix(c, rc, st*(page ? .31 : mix(.48,.08,gFig)));
   }
   if(uStrike.w > .5){                    // the strike: ONE frame of arc, drawn as a
     float age = uTime - uStrike.z;       // ray-to-segment glow so it crosses open air
@@ -664,7 +668,7 @@ const hex = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16)/255);
 gl.uniform3fv(U('uPal'), new Float32Array(PALETTE.flatMap(hex)));
 gl.uniform3fv(U('uPalS'), new Float32Array(PALETTE_S.flatMap(hex)));
 
-const SCALE = 2.08, PX_CSS = 3;
+const SCALE = 2.08, PX_CSS = 2;
 const motion = !(typeof matchMedia==='function' && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 1 : 0;
 let dpr = 1;
 function resize(){
@@ -847,7 +851,6 @@ const strike = { t0: -99, x: 0, z: 0 };
 let shockDone = true;
 function startStrike(x, z, t){
   strike.t0 = t; strike.x = x; strike.z = z; shockDone = false;
-  setTimeout(() => blip('shing'), 900);      // the blade, at the flash
 }
 
 // --- lightning: deterministic cycle (flash at OFF + k*CY), single frame of
@@ -868,24 +871,25 @@ function frame(t){
   const fa = flashAge(t);
   // real lightning re-strikes: a first flicker, ~75ms of dark, then a second
   // stroke (the shader's uTime-seeded jitter gives it a different path)
-  const bolt = (fa>=0 && (fa<.034 || (fa>=.075 && fa<.109))) ? 1 : 0;
+  const bolt = (fa>=0 && (fa<.034 || (fa>=.075 && fa<.109))) ? motion : 0;
   let glow = (fa>=0 && fa<1.6) ? Math.exp(-fa*3.2) : 0;
   if(fa>=.075 && fa<1.6) glow = Math.max(glow, Math.exp(-(fa-.075)*3.2));
-  if(bolt>0 && lastFlashAt !== t-fa){        // once per flash: schedule the thunder
+  if(motion && fa>=1.1 && fa<1.55 && Math.abs(lastFlashAt-(t-fa))>.01){
     lastFlashAt = t-fa;
-    setTimeout(() => blip('thunder'), 1100);
+    blip('thunder');
   }
   const sAge = t - strike.t0;
   const sActive = sAge >= 0 && sAge < 9.4 ? 1 : 0;
   if(sActive && !shockDone && sAge >= .9){   // leaf lands + arc flashes: ground shock
     shockDone = true;
-    addRip(strike.x, strike.z, t, 1.3);
+    if(sAge < 1.35) blip('shing');
+    addRip(strike.x, strike.z, strike.t0+.9, 1.3);
   }
   const ripList = autoRips(t).concat(rips);
   gl.uniform2f(U('uRes'), canvas.width, canvas.height);
   gl.uniform1f(U('uTime'), t); gl.uniform1f(U('uPx'), PX_CSS*dpr); gl.uniform1f(U('uScale'), SCALE);
   gl.uniform1f(U('uMotion'), motion);
-  gl.uniform1f(U('uBolt'), bolt); gl.uniform1f(U('uGlow'), glow);
+  gl.uniform1f(U('uBolt'), bolt); gl.uniform1f(U('uGlow'), glow*motion);
   gl.uniform1f(U('uVision'), vision);
   gl.uniform4f(U('uStrike'), strike.x, strike.z, strike.t0, sActive);
   gl.uniform4fv(U('uRip'), new Float32Array(ripList.slice(0,14).flat()));

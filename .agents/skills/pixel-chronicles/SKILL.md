@@ -1,6 +1,6 @@
 ---
 name: pixel-chronicles
-description: Use when asked to turn a reference video, still image, or description into animated, interactive pixel art rendered entirely in WebGL as a standalone HTML scene.
+description: Use when turning a video, image, or description into standalone WebGL pixel art, or refining existing pixel scenes with matched screenshots, story beats, and synchronized sound.
 ---
 
 # Pixel Chronicles
@@ -8,6 +8,11 @@ description: Use when asked to turn a reference video, still image, or descripti
 Rebuild the reference in code. Deliver a working HTML file, not a plan, video
 filter, embedded clip, or sequence of captured frames. The reference is for
 observation only. The finished scene must run offline without it.
+
+For an existing scene, start with [the review pass](#review-pass) before
+editing. Preserve the UI, controls, and reference timing unless asked to change
+them. Treat the scene's code and its actual rendered frames as the source of
+truth, not the gallery thumbnail.
 
 ## Read the reference
 
@@ -64,6 +69,51 @@ with a visible jump; hold the final pose and offer replay instead.
    the user enables it with a button or `S`. Do not change the gallery or
    existing examples unless asked.
 
+## Review pass
+
+1. **Capture before changing anything.** Save the opening frame, a few idle
+   frames across a whole cycle, the least legible moment, and the action and
+   recovery after a tap. Repeat the same sequence, viewport, and inputs after
+   each edit. Short clips need timestamps within their own duration.
+
+   The optional `scripts/capture.py` uses Python 3, Playwright and Chromium
+   (`python3 -m pip install playwright` and `python3 -m playwright install chromium`
+   in a scratch environment). From the skill directory, for example:
+
+   ```sh
+   python3 scripts/capture.py ../../../scenes/lighthouse-storm.html /tmp/harbour-before --times 0 4 5 7 9 12 --poke 4 1.4 1
+   ```
+
+   `--poke` takes seconds and the scene's **world** X/Z coordinates, not screen
+   pixels. It runs before the capture at that timestamp. Use a new output
+   directory for the next pass. Omit `--poke` for an idle sequence. For scenes
+   without test hooks, use live browser screenshots and record the actions.
+2. **Check the silhouette at card size.** Can you identify the subject and
+   the action without a caption? Check the darkest lighting state too. Give
+   the subject a stable value or rim light before brightening the entire
+   scene. Reduce water glints and rain over small subjects. Compare two-
+   and three-pixel cells at the same viewport; keep the coarsest grid that
+   preserves the details that matter. Check palette length against the GLSL
+   uniform count. Test reduced motion with the subject already in view.
+3. **Give the action a consequence.** Write one sentence with a setup, a
+   trigger, and a visible answer. For example, the boat signals, the beacon
+   turns to find it, and then the sweep resumes. Watch for empty stretches,
+   obscured subjects and overlapping responses on a second tap. Avoid adding
+   unrelated movement. Put the setup in the gallery caption and the action
+   in the scene hint. Don't give away the ending.
+4. **Score the event, not the button.** Use the same timeline for motion and
+   audio. A splash belongs at contact; a distant reply can come later.
+   Trigger each sound once when crossing a beat, skip stale cues after a long
+   pause, and cancel replaced sequences. Use short gain ramps to avoid clicks.
+   Keep ambience below the effects and route every sound through the mute
+   control. The story must still read with the sound off.
+5. **Compare and iterate.** Inspect before/after pairs at full size and
+   thumbnail size. Replay rapid taps and a mute/unmute cycle in a live
+   browser. Confirm audio is absent before opt-in, present after activation,
+   silent after the fade, and restored on reactivation. Frame captures alone
+   do not verify audio. When updating examples, regenerate the gallery's
+   linked thumbnails from the accepted renders, not from a separate drawing.
+
 ## Check and deliver
 
 Expose `window.__renderAt(seconds)` to stop autoplay and draw a deterministic
@@ -76,3 +126,5 @@ external scripts are requested.
 
 Return the HTML and a representative screenshot. State which part of the
 reference was used, how to interact, and what was simplified or not verified.
+For a refinement, include matched before/after frames and describe the
+observed problem, the fix, and how you verified it.
